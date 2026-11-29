@@ -263,3 +263,49 @@ func TestBootMaterializesDocs(t *testing.T) {
 		}
 	}
 }
+
+// TestBootSurvivesDocsWriteFailure pins the #71 nightmare-scenario guard:
+// the docs materialization is a nicety — if it can't write (docs path is a
+// file, read-only fs, disk full) the daemon must boot anyway, warn, and
+// keep running jobs. A docs failure must NEVER take down the supervisor.
+func TestBootSurvivesDocsWriteFailure(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	sockDir, _ := os.MkdirTemp("", "gd")
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+
+	// Worst case: the docs path exists as a regular FILE — MkdirAll and
+	// every write under it will fail. Nested state/ keeps the derived
+	// configdir (= sockDir) unique per test (shared tmp-root collision
+	// class, same as the services-dir fix).
+	docsPath := filepath.Join(sockDir, "docs")
+	if err := os.WriteFile(docsPath, []byte("i am a file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d := New(filepath.Join(sockDir, "state", "godo.sock"))
+	os.MkdirAll(filepath.Dir(d.socketPath), 0o700)
+	d.SetDocs(mustTestDocsFS(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
+	waitForSocket(t, d.socketPath, 2*time.Second)
+
+	// The daemon is up despite the write failure — prove jobs still work.
+	c := proto.NewClient(d.socketPath)
+	resp, err := c.Run(ctx, proto.RunRequest{Command: "/bin/sh", Args: []string{"-c", "true"}})
+	if err != nil {
+		t.Fatalf("run under docs-write failure: %v", err)
+	}
+	waitForJobState(t, c, resp.Job.Hash, job.Completed, 3*time.Second)
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("daemon did not stop within 5s")
+	}
+}
