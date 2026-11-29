@@ -9,6 +9,9 @@ build:
 godo: build
 	./$(BINARY_NAME)
 
+lint:
+	golangci-lint run
+
 test:
 	go test ./...
 

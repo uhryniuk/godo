@@ -58,7 +58,7 @@ func EnsureRunning(ctx context.Context, socketPath string, spawn SpawnFn) error 
 	if err != nil {
 		return fmt.Errorf("open lock: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil {
 		return fmt.Errorf("flock: %w", err)
 	}
@@ -114,12 +114,12 @@ func SpawnSupervisor() error {
 	if err != nil {
 		return err
 	}
-	defer devNullR.Close()
+	defer func() { _ = devNullR.Close() }()
 	devNullW, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 	if err != nil {
 		return err
 	}
-	defer devNullW.Close()
+	defer func() { _ = devNullW.Close() }()
 
 	cmd.Stdin = devNullR
 	cmd.Stdout = devNullW

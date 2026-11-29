@@ -135,7 +135,7 @@ func (r *Runner) Start(j *job.Job) error {
 
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
-		logFile.Close()
+		_ = logFile.Close()
 		return fmt.Errorf("pty.Start: %w", err)
 	}
 
@@ -151,8 +151,7 @@ func (r *Runner) Start(j *job.Job) error {
 		j.ExitedAt = time.Time{}
 		j.ExitCode = 0
 	}); err != nil {
-		_ = ptmx.Close()
-		logFile.Close()
+		_ = logFile.Close()
 		return fmt.Errorf("update registry: %w", err)
 	}
 
@@ -199,7 +198,7 @@ func (r *Runner) Start(j *job.Job) error {
 	// Log writer: drain mux subscription to disk. Exits when mux closes.
 	go func() {
 		defer close(rp.writerDone)
-		defer logFile.Close()
+		defer func() { _ = logFile.Close() }()
 		for chunk := range logSub.Ch {
 			if _, err := logFile.Write(chunk); err != nil {
 				slog.Warn("write log", "err", err)

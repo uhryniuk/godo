@@ -1,0 +1,33 @@
+# godo lint configuration. Kept deliberately small: correctness linters only.
+# Run locally via `make lint`. CI runs the same set on ubuntu
+# (.github/workflows/test.yml). Intentional best-effort calls use `_ = x()`
+# with a comment where the reason isn't obvious.
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - misspell
+    - staticcheck
+    - unused
+  settings:
+    errcheck:
+      exclude-functions:
+        # Writes to the user's terminal are best-effort by nature; failing to
+        # print a hint must never fail the command.
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+  exclusions:
+    rules:
+      # Tests tear down fixtures best-effort; strictness there is noise.
+      - path: _test\.go
+        linters:
+          - errcheck
+
+formatters:
+  enable:
+    - gofmt

@@ -36,7 +36,7 @@ func InitConfig() *CliConfig {
 	dirs := []string{GetConfigPath(), GetJobDir(), GetServiceDir(), GetStateDir()}
 	for _, dir := range dirs {
 		if !utils.FileExists(dir) {
-			os.MkdirAll(dir, 0755)
+			os.MkdirAll(dir, 0755) //nolint:errcheck // best-effort; later fs ops surface real failures
 		}
 	}
 
@@ -45,7 +45,7 @@ func InitConfig() *CliConfig {
 	if err != nil {
 		log.Fatal(err)
 	}
-	file.Close()
+	_ = file.Close()
 
 	var cfg CliConfig
 	if _, err := toml.DecodeFile(GetConfigFile(), &cfg); err != nil {

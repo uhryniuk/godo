@@ -136,7 +136,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 }
 
 func (d *Daemon) handleConn(conn net.Conn) {
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	var req proto.Request
 	if err := proto.ReadFrame(conn, &req); err != nil {
 		slog.Error("read request frame", "err", err)

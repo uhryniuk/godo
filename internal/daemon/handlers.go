@@ -300,7 +300,7 @@ func (d *Daemon) handleLogsFollow(req proto.Request, conn net.Conn) {
 		return
 	}
 	if f != nil {
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 	}
 
 	mux := d.runner.Multiplexer(j.Hash)
