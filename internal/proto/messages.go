@@ -83,6 +83,10 @@ type ListResponse struct {
 	// Dropped maps running-job hash → bytes its live viewers missed
 	// (buffers full). The on-disk log is always complete (#2).
 	Dropped map[string]uint64 `json:"dropped,omitempty"`
+	// Attached maps running-job hash → number of live attach clients
+	// (#20) — agents and humans can see who's watching before they
+	// attach.
+	Attached map[string]int `json:"attached,omitempty"`
 }
 
 // TargetRequest is shared by Stop, Restart, and Logs. Target is either a
@@ -99,6 +103,15 @@ type TargetRequest struct {
 type LogsStreamRequest struct {
 	Target    string `json:"target"`
 	TailLines int    `json:"tail_lines,omitempty"`
+}
+
+// AttachRequest opens a bidirectional PTY-proxy stream. Steal closes any
+// existing attach clients for the job cleanly first (EOF frame + conn
+// close), handing the session over — a handoff, not a kill: the job keeps
+// running (#20).
+type AttachRequest struct {
+	Target string `json:"target"`
+	Steal  bool   `json:"steal,omitempty"`
 }
 
 // SendRequest injects bytes into a running job's stdin (registered as an

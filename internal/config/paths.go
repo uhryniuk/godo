@@ -37,6 +37,11 @@ type CliConfig struct {
 	// Retention governs registry/log-dir housekeeping (#7).
 	Retention RetentionConfig `toml:"retention"`
 
+	// AttachSteal makes attach take over the session by default (closing
+	// existing clients cleanly) instead of joining it shared (#20).
+	// Absent = false (shared is the default).
+	AttachSteal *bool `toml:"attach_steal"`
+
 	// CopyEnv controls whether ad-hoc jobs inherit the launching shell's
 	// environment (sudo -E semantics, #8) or the daemon's (legacy).
 	// Absent = true; explicit false restores legacy behavior.

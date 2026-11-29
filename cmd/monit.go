@@ -37,7 +37,8 @@ func runMonit() {
 		os.Exit(1)
 	}
 	cfg := config.InitConfig()
-	model := tui.New(proto.NewClient(sock), cfg.ResolveAttachReplayLines())
+	steal := cfg.AttachSteal != nil && *cfg.AttachSteal
+	model := tui.New(proto.NewClient(sock), cfg.ResolveAttachReplayLines(), steal)
 	prog := tea.NewProgram(model, tea.WithAltScreen())
 	if _, err := prog.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "godo:", err)

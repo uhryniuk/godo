@@ -761,7 +761,7 @@ func TestSendWhileAttached(t *testing.T) {
 	}
 	waitForJobState(t, c, resp.Job.Hash, job.Running, 2*time.Second)
 
-	stream, err := c.Attach(ctx, "both")
+	stream, err := c.Attach(ctx, "both", false)
 	if err != nil {
 		t.Fatalf("attach: %v", err)
 	}
