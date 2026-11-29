@@ -28,6 +28,9 @@ type CliConfig struct {
 	// (restart_max 20, backoff_reset_secs 60); restart_max < 0 = unlimited.
 	RestartMax       int `toml:"restart_max"`
 	BackoffResetSecs int `toml:"backoff_reset_secs"`
+
+	// Retention governs registry/log-dir housekeeping (#7).
+	Retention RetentionConfig `toml:"retention"`
 }
 
 // InitConfig is an idempotent scaffolding function: it ensures every

@@ -194,6 +194,7 @@ func Execute() {
 		templateCmd,
 		servicesCmd,
 		monitCmd,
+		pruneCmd,
 		runCmd,
 		shutdownCmd,
 		upgradeCmd,

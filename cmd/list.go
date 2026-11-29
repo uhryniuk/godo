@@ -16,7 +16,10 @@ import (
 	"github.com/uhryniuk/godo/internal/proto"
 )
 
-var listOutput string
+var (
+	listOutput string
+	listAll    bool
+)
 
 var listCmd = &cobra.Command{
 	Use:     "list",
@@ -51,13 +54,37 @@ var listCmd = &cobra.Command{
 		case "json":
 			renderListJSON(resp.Jobs, resp.Dropped)
 		default:
-			renderListTable(resp.Jobs)
+			renderListTable(filterListTable(resp.Jobs, listAll))
 		}
 	},
 }
 
 func init() {
 	listCmd.Flags().StringVarP(&listOutput, "output", "o", "table", "output format: table|json")
+	listCmd.Flags().BoolVarP(&listAll, "all", "a", false, "show every job (default hides all but the 20 newest finished jobs)")
+}
+
+// filterListTable implements the table default: non-terminal jobs plus
+// the 20 newest finished ones, so cron-fired history doesn't drown daily
+// use (#7). -a disables it. JSON output stays complete for scripting.
+func filterListTable(jobs []job.Job, all bool) []job.Job {
+	if all {
+		return jobs
+	}
+	const keepFinished = 20
+	var kept []job.Job
+	finished := 0
+	for _, j := range jobs {
+		switch j.State {
+		case job.Completed, job.Failed, job.Cancelled:
+			if finished >= keepFinished {
+				continue
+			}
+			finished++
+		}
+		kept = append(kept, j)
+	}
+	return kept
 }
 
 func renderListTable(jobs []job.Job) {

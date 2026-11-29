@@ -22,6 +22,7 @@ var daemonCmd = &cobra.Command{
 			RestartMax:       cfg.RestartMax,
 			BackoffResetSecs: cfg.BackoffResetSecs,
 		})
+		d.SetRetention(cfg.Retention)
 		if err := d.Run(context.Background()); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
