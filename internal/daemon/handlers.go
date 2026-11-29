@@ -797,6 +797,9 @@ func (d *Daemon) handleRun(req proto.Request) proto.Response {
 	if body.Env != nil {
 		opts = append(opts, job.WithEnv(body.Env))
 	}
+	if body.EnvSnapshot != nil {
+		opts = append(opts, job.WithEnvSnapshot(body.EnvSnapshot))
+	}
 	if body.Nice != 0 {
 		opts = append(opts, job.WithNice(body.Nice))
 	}

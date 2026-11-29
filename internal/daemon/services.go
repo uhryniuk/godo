@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -138,6 +139,7 @@ func (d *Daemon) startServiceJob(spec *service.Spec) error {
 		jobToStart = &snap
 	} else {
 		j := job.New(spec.Command, spec.Args, spec.JobOptions()...)
+		j.EnvSnapshot = daemonEnvSnapshot()
 		if err := d.registry.Add(j); err != nil {
 			return fmt.Errorf("register: %w", err)
 		}
@@ -150,6 +152,18 @@ func (d *Daemon) startServiceJob(spec *service.Spec) error {
 		return fmt.Errorf("start: %w", err)
 	}
 	return nil
+}
+
+// daemonEnvSnapshot snapshots the daemon process environment as a map
+// (service jobs record it at start; #8).
+func daemonEnvSnapshot() map[string]string {
+	out := make(map[string]string)
+	for _, kv := range os.Environ() {
+		if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 func (d *Daemon) findServiceJobHash(path string) (string, bool) {
