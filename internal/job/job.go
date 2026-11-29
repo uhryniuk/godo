@@ -117,9 +117,12 @@ type Job struct {
 	ExitedAt  time.Time `json:"exited_at,omitempty"`
 	// RunAfter schedules the first start (pending -> running when the
 	// time arrives, #14). Zero = start immediately.
-	RunAfter     time.Time `json:"run_after,omitempty"`
-	ExitCode     int       `json:"exit_code"`
-	RestartCount int       `json:"restart_count"`
+	RunAfter time.Time `json:"run_after,omitempty"`
+	// BlockedOn names the unmet service dependency while a dependent
+	// waits in pending (#16). Cleared when the reconciler promotes it.
+	BlockedOn    string `json:"blocked_on,omitempty"`
+	ExitCode     int    `json:"exit_code"`
+	RestartCount int    `json:"restart_count"`
 
 	// Restart backoff bookkeeping (#3). FailStreak is the number of
 	// consecutive fast failures; it resets after the job runs for

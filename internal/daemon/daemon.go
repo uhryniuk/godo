@@ -106,6 +106,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 	metricsStop := make(chan struct{})
 	go d.startMetricsLoop(metricsStop)
 
+	// Service dependency reconciler (#16).
+	depStop := make(chan struct{})
+	go d.startDependencyLoop(depStop)
+
 	// Remove stale socket from a prior crashed daemon. If a live daemon owns
 	// it, the Listen call below will fail and we exit cleanly.
 	_ = os.Remove(d.socketPath)
@@ -157,6 +161,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// Drop pending backoff timers BEFORE StopAll so no delayed respawn can
 	// fire during or after child teardown (#3).
 	close(metricsStop)
+	close(depStop)
 	d.runner.CancelAllRestarts()
 	// Halt every supervised child and wait for their watchers to finish
 	// so no goroutine writes to the registry after we save it below.

@@ -41,6 +41,34 @@ type Spec struct {
 	// Hooks are per-service overrides of the global [hooks] config (#15).
 	// A set field here replaces the global hook for that event entirely.
 	Hooks HooksSpec `toml:"hooks"`
+
+	// DependsOn names services that must be up (per their condition)
+	// before this one starts (#16). Validated at load: names must exist
+	// in the same services dir and the graph must be acyclic.
+	DependsOn []string `toml:"depends_on"`
+	// DependsConditions overrides the per-dependency condition ("started"
+	// default; "healthy" requires the dep's [health] probe; "exited"
+	// requires the dep to have completed — init-job style). Keys are dep
+	// names; absent key = "started".
+	DependsConditions map[string]string `toml:"depends_conditions"`
+
+	// Health defines a readiness probe for THIS service, consulted by
+	// dependents using condition "healthy" (#16).
+	Health HealthSpec `toml:"health"`
+}
+
+// HealthSpec is the optional [health] table (#16): at least one probe
+// (log or tcp) is required when present.
+type HealthSpec struct {
+	Log          string `toml:"log"`           // regex matched against the job log
+	TCP          string `toml:"tcp"`           // host:port dial check
+	TimeoutSecs  int    `toml:"timeout_secs"`  // default 30
+	IntervalSecs int    `toml:"interval_secs"` // default 1
+}
+
+// ValidateHealth reports whether a HealthSpec has at least one probe.
+func (h HealthSpec) HasProbe() bool {
+	return h.Log != "" || h.TCP != ""
 }
 
 // HooksSpec mirrors config-level hooks for one service (#15).

@@ -164,6 +164,7 @@ func (d *Daemon) handleShutdown() proto.Response {
 
 func toServiceInfo(s *service.Spec) proto.ServiceInfo {
 	return proto.ServiceInfo{
+		DependsOn: s.DependsOn,
 		Name:      s.Name,
 		Path:      s.Path,
 		Command:   s.Command,
@@ -226,6 +227,28 @@ func (d *Daemon) handleStartService(req proto.Request) proto.Response {
 	}
 	if body.Name == "" {
 		return errf("target is required")
+	}
+
+	// Service by name first (systemd intuition): covers the case where
+	// the service is installed but its job doesn't exist yet (e.g. a
+	// never-autostarted dependency of a blocked dependent, #16).
+	if spec := d.svc.findByName(body.Name); spec != nil {
+		if hash, ok := d.findServiceJobHash(spec.Path); ok {
+			if j, err := d.registry.GetCopy(hash); err == nil {
+				if j.State == job.Running || j.State == job.Paused {
+					return errf("service %q is already running (job %s); use 'godo restart' to restart it", spec.Name, j.ShortID())
+				}
+			}
+		}
+		if err := d.startServiceJob(spec); err != nil {
+			return errf("start: %v", err)
+		}
+		hash, found := d.findServiceJobHash(spec.Path)
+		if !found {
+			return errf("internal: job not found after start")
+		}
+		snap, _ := d.registry.GetCopy(hash)
+		return ok(proto.StartServiceResponse{Job: snap})
 	}
 
 	j, err := d.resolveTargetUnified(body.Name)

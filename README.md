@@ -237,6 +237,41 @@ schedule = "0 3 * * *"          # 3am every day
 
 `@every 30s`, `@hourly`, and `@daily` work too.
 
+## Service dependencies
+
+Services can wait on each other:
+
+```toml
+# ~/.godo/services/db.toml — an init-style migration job
+name        = "db"
+command     = "flyway"
+args        = ["migrate"]
+autostart   = true
+```
+
+```toml
+# ~/.godo/services/web.toml
+name        = "web"
+command     = "node"
+args        = ["server.js"]
+autostart   = true
+depends_on  = ["db"]
+depends_conditions = { db = "exited" }   # started (default) | healthy | exited
+
+[health]
+log = "Listening on"                     # or tcp = "127.0.0.1:3000"
+timeout_secs = 30
+```
+
+A dependent with unmet dependencies sits `pending` with
+`blocked_on: db` in `godo list` until every dependency satisfies its
+condition; the daemon re-checks twice a second and promotes it
+automatically. `godo service up` starts services plus their whole
+dependency graph; `godo service down [names]` stops in reverse order
+(dependents before dependencies). Unknown dependencies, cycles, and
+probe-less `[health]` tables are reported by `godo service ls` and at
+boot.
+
 ## Environment model
 
 Ad-hoc jobs capture the **launching shell's environment** at `godo run`

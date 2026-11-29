@@ -222,12 +222,13 @@ type Size struct {
 // ServiceInfo is the on-wire summary of a declarative service spec.
 // Smaller than the full Spec; just what the CLI renders.
 type ServiceInfo struct {
-	Name      string `json:"name"`
-	Path      string `json:"path"`
-	Command   string `json:"command"`
-	Autostart bool   `json:"autostart"`
-	Restart   string `json:"restart,omitempty"`
-	Cron      string `json:"cron,omitempty"`
+	DependsOn []string `json:"depends_on,omitempty"`
+	Name      string   `json:"name"`
+	Path      string   `json:"path"`
+	Command   string   `json:"command"`
+	Autostart bool     `json:"autostart"`
+	Restart   string   `json:"restart,omitempty"`
+	Cron      string   `json:"cron,omitempty"`
 }
 
 // LoadServiceRequest asks the daemon to import a TOML file from Path
