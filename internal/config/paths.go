@@ -14,6 +14,7 @@ const (
 	JOB_DIR     = ".hash"
 	SERVICE_DIR = "services"
 	STATE_DIR   = "state"
+	DOCS_DIR    = "docs"
 	SOCKET_FILE = "godo.sock"
 )
 
@@ -33,6 +34,10 @@ type CliConfig struct {
 	// TUI log viewer (#21). Absent = 1000; explicit 0 = unlimited
 	// (pointer so "absent" and "0" stay distinguishable).
 	AttachReplayLines *int `toml:"attach_replay_lines"`
+
+	// Exit hooks (#15) — global defaults; services override per event in
+	// their own [hooks] table.
+	Hooks HooksConfig `toml:"hooks"`
 
 	// Retention governs registry/log-dir housekeeping (#7).
 	Retention RetentionConfig `toml:"retention"`
@@ -125,6 +130,12 @@ func GetStateDir() string {
 
 func GetLogDir(jobID string) string {
 	return filepath.Join(GetStateDir(), jobID)
+}
+
+// GetDocsDir is where the embedded runtime docs materialize for agents
+// to read directly (#71).
+func GetDocsDir() string {
+	return filepath.Join(GetConfigPath(), DOCS_DIR)
 }
 
 func GetSocketPath() string {

@@ -891,6 +891,12 @@ func (d *Daemon) SetHooks(h config.HooksConfig) {
 	d.hooksCfg = h
 }
 
+// SetDocs installs the embedded docs tree; Run materializes it under
+// <configdir>/docs on every boot (#71).
+func (d *Daemon) SetDocs(fsys fs.FS) {
+	d.docsFS = fsys
+}
+
 // SetBackoffPolicy installs restart backoff knobs (from config.toml
 // restart_max / backoff_reset_secs). Call before Run.
 func (d *Daemon) SetBackoffPolicy(p BackoffPolicy) {

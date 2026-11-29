@@ -301,7 +301,42 @@ weeks** (fd table, runner re-binding, stream-handoff UX, upgrade tests).
 
 ---
 
-## 9. v2.0: remove deprecated aliases (completes RFC #13)
+## 9.5. `godo man` — embedded agent docs (SHIPPED v1.6.0-rc, #71)
+
+**Problem.** Agents learn tools by reading files — but godo's docs lived in
+a repo the agent doesn't have, and `--help` is a flag dump, not teaching
+material.
+
+**Prior art.** [llms.txt](https://llmstxt.org) — curated markdown index at a
+predictable location, purpose-built for LLM readers; [agents.md](https://agents.md)
+— "a README for agents: a dedicated, predictable place for context";
+cobra's `doc` package generates per-command markdown (but as flag dumps,
+not curated teaching docs — generation complements, never replaces,
+curation).
+
+**Design (shipped).**
+- Curated markdown tree embedded via `go:embed` (`cmd/man_docs/`):
+  top `INDEX.md` (what godo is, mental model, 5-command quickstart, doc
+  map), `commands/` (one short file per command group + INDEX), `config/`
+  (environment/hooks/retention + INDEX), `guides/` (agent-workflow,
+  recipes + INDEX). INDEX-per-directory = progressive disclosure: agents
+  read only what they need.
+- `godo man [topic]` prints from the embedded tree (topics are file
+  basenames; `--list` enumerates; unknown topics error with the list).
+- **Materialization**: every daemon boot writes the tree to
+  `~/.godo/docs/` (idempotent: create-missing, overwrite-changed), so
+  agents read files directly from disk without executing godo — the
+  llms.txt pattern applied to a CLI daemon. `godo man --sync` does the
+  same from the CLI.
+- Config `docs` dir derives from the config dir (same rule as services).
+
+**Sizing.** ~1 day incl. tests (shipped: materialize e2e test, topic
+resolution, config parse regression for all knobs — added after discovering
+the #55-era config wiring gap for hooks).
+
+---
+
+## 9.6. v2.0: remove deprecated aliases (completes RFC #13)
 
 **Problem.** `services/load/template/reload/shutdown/upgrade` exist as hidden
 deprecated aliases (notice on stderr). v1.5's `service`/`daemon` families
@@ -344,3 +379,4 @@ independent of everything.
 | #66 | §7 remote | v2 decision |
 | #67 | §8 live upgrade + spike | spike |
 | #68 | §9 alias removal | v2.0 |
+| #71 | §9.5 man + embedded agent docs | **SHIPPED v1.6.0-rc** |
