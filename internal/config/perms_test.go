@@ -32,3 +32,22 @@ func TestInitConfigDirPerms(t *testing.T) {
 		}
 	}
 }
+
+// TestResolveAttachReplayLines: absent key = default 1000; explicit 0 =
+// unlimited (#21).
+func TestResolveAttachReplayLines(t *testing.T) {
+	var absent CliConfig
+	if got := absent.ResolveAttachReplayLines(); got != 1000 {
+		t.Errorf("absent config should default to 1000, got %d", got)
+	}
+	zero := 0
+	explicit := &CliConfig{AttachReplayLines: &zero}
+	if got := explicit.ResolveAttachReplayLines(); got != 0 {
+		t.Errorf("explicit 0 should mean unlimited, got %d", got)
+	}
+	n := 50
+	limited := &CliConfig{AttachReplayLines: &n}
+	if got := limited.ResolveAttachReplayLines(); got != 50 {
+		t.Errorf("explicit 50 should be honored, got %d", got)
+	}
+}
