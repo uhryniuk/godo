@@ -220,6 +220,7 @@ func Execute() {
 		pauseCmd,
 		resumeCmd,
 		rmCmd,
+		sendCmd,
 		logsCmd,
 		attachCmd,
 		loadCmd,

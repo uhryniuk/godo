@@ -22,6 +22,7 @@ const (
 	OpLogsStream     Op = "LogsStream" // one-shot, streams content as DataFrames + EOF (#1: no size cap)
 	OpLogsFollow     Op = "LogsFollow" // streaming: replays then follows
 	OpAttach         Op = "Attach"     // streaming bidir: PTY proxy
+	OpSend           Op = "Send"       // stdin injection without a TTY (#19)
 	OpLoadService    Op = "LoadService"
 	OpReloadServices Op = "ReloadServices"
 	OpListServices   Op = "ListServices"
@@ -98,6 +99,21 @@ type TargetRequest struct {
 type LogsStreamRequest struct {
 	Target    string `json:"target"`
 	TailLines int    `json:"tail_lines,omitempty"`
+}
+
+// SendRequest injects bytes into a running job's stdin (registered as an
+// InputSource on the job's merger — the same path attach input uses).
+// The bytes are copied; Send is fire-and-forget: success means the bytes
+// were queued for the PTY, and they also land in output.log via the PTY
+// echo, so the log records what was injected (#19).
+type SendRequest struct {
+	Target string `json:"target"`
+	Data   []byte `json:"data,omitempty"`
+}
+
+// SendResponse echoes how many bytes were queued.
+type SendResponse struct {
+	Bytes int `json:"bytes"`
 }
 
 // PruneRequest runs the retention + orphan sweep. Apply=false (default)
