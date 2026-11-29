@@ -62,28 +62,52 @@ func TestLogsFollowNoGapAcrossReplayBoundary(t *testing.T) {
 	if err != nil && followCtx.Err() == nil {
 		t.Fatalf("LogsFollow: %v", err)
 	}
-	if dropped > 0 {
-		t.Errorf("fast consumer should not drop, got %d bytes dropped", dropped)
-	}
-
 	mu.Lock()
 	defer mu.Unlock()
 	text := strings.ReplaceAll(got.String(), "\r\n", "\n")
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 
-	if len(lines) != 100 {
-		var preview []string
-		if len(lines) > 5 {
-			preview = lines[:3]
-			preview = append(preview, "...")
-			preview = append(preview, lines[len(lines)-3:]...)
-		} else {
-			preview = lines
-		}
-		t.Fatalf("got %d lines, want 100. preview: %v", len(lines), preview)
+	// Since #2, follow viewers are drop-policy subscribers: under load
+	// (the block-policy log writer briefly backpressuring the PTY reader)
+	// a viewer can legitimately lose chunks — counted and reported in
+	// `dropped`. The handoff property this test guards is: **every lost
+	// line must be accounted by the server's drop counter** (a handoff
+	// bug — gap or duplicate at the replay/follow boundary — would lose or
+	// duplicate lines with dropped == 0).
+	missing := 100 - len(lines)
+	if missing > 0 && dropped == 0 {
+		t.Errorf("lost %d lines with dropped=0 — unaccounted loss is a handoff/mux bug (preview: %v)",
+			missing, lines)
 	}
 
-	// Every line must be its own ordinal — proves no gap, no duplicate.
+	// Strictly increasing ordinals: no duplicates, no reordering — even
+	// when drops happened.
+	prev := 0
+	okOrder := true
+	for _, line := range lines {
+		n, err := strconv.Atoi(line)
+		if err != nil || n <= prev {
+			okOrder = false
+			t.Errorf("out-of-order or duplicate line %q (prev %d) — handoff bug", line, prev)
+			break
+		}
+		prev = n
+	}
+	if okOrder && dropped == 0 && missing != 0 {
+		t.Errorf("dropped=0 but lost %d lines: got %d/100", missing, len(lines))
+	}
+
+	if t.Failed() {
+		// Build the preview AFTER the assertions on a copy — appending to
+		// lines[:3] aliases the backing array and corrupts lines[3].
+		preview := append([]string{}, lines[:min(3, len(lines))]...)
+		if len(lines) > 5 {
+			preview = append(preview, "...")
+			preview = append(preview, lines[len(lines)-3:]...)
+		}
+		t.Logf("received %d/100 lines, dropped=%d bytes; preview: %v", len(lines), dropped, preview)
+	}
+
 	for i, line := range lines {
 		want := strconv.Itoa(i + 1)
 		if line != want {
