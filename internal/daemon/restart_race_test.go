@@ -28,9 +28,24 @@ func TestRestartHammerNoDoubleSpawn(t *testing.T) {
 	}
 	dir := t.TempDir()
 	pidLog := filepath.Join(dir, "pids")
+	sockDir, err := os.MkdirTemp("", "gd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
 
 	// Daemon held directly so the test can inspect runner.procs (#6).
-	d := New(filepath.Join(t.TempDir(), "godo.sock"))
+	// HOME pinned to a short temp dir (job log dirs must not land in the
+	// real ~/.godo/state), socket in a separate short path — long test
+	// names overflow macOS sun_path (see startDaemon).
+	home, err := os.MkdirTemp("", "gdh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	t.Setenv("HOME", home)
+	d := New(filepath.Join(sockDir, "godo.sock"))
+	_ = d // placeholder
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- d.Run(ctx) }()

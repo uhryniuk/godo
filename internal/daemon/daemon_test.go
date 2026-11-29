@@ -28,6 +28,12 @@ func startDaemon(t *testing.T) (sock string, stop func()) {
 		t.Fatalf("mktemp: %v", err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	// Pin HOME for the test: config paths (notably job LogDir) derive from
+	// it, and without this the daemon writes job log dirs into the real
+	// ~/.godo/state during tests (observed: ~1100 stray dirs from this
+	// work cycle's daemon tests; the #7 boot sweep cleaned them, but tests
+	// must not pollute in the first place).
+	t.Setenv("HOME", dir)
 	sock = filepath.Join(dir, "godo.sock")
 	d := New(sock)
 

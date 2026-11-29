@@ -472,6 +472,7 @@ func TestShutdownRPCStopsDaemon(t *testing.T) {
 		t.Fatalf("mktemp: %v", err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("HOME", dir) // job log dirs must not land in the real ~/.godo/state
 	sock := filepath.Join(dir, "godo.sock")
 	d := New(sock)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -501,6 +502,7 @@ func TestShutdownStopsRunningChildren(t *testing.T) {
 		t.Fatalf("mktemp: %v", err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir2) })
+	t.Setenv("HOME", dir2) // job log dirs must not land in the real ~/.godo/state
 	sock := filepath.Join(dir2, "godo.sock")
 	d := New(sock)
 	ctx, cancel := context.WithCancel(context.Background())

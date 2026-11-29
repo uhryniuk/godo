@@ -29,6 +29,8 @@ func TestRestartBackoffSlowsDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	home := t.TempDir()
+	t.Setenv("HOME", home) // keep job log dirs out of the real ~/.godo/state
 	d := New(filepath.Join(sockDir, "godo.sock"))
 	// Big reset window so the streak keeps growing across the test.
 	d.SetBackoffPolicy(BackoffPolicy{RestartMax: 0, BackoffResetSecs: 3600})
@@ -85,6 +87,8 @@ func TestRestartExhaustionAndManualClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	home := t.TempDir()
+	t.Setenv("HOME", home) // keep job log dirs out of the real ~/.godo/state
 	d := New(filepath.Join(sockDir, "godo.sock"))
 	d.SetBackoffPolicy(BackoffPolicy{RestartMax: 2, BackoffResetSecs: 3600})
 	ctx, cancel := context.WithCancel(context.Background())
