@@ -1,8 +1,8 @@
 version: 2
 
-before:
-  hooks:
-    - go mod tidy
+# No before hooks: `go mod tidy` here MODIFIED go.sum mid-build, which
+# stamped every release artifact "+dirty" (v1.3.0). Manifest tidiness is
+# enforced pre-submit by the CI tidy gate (issue #9) instead.
 
 builds:
   - id: godo
