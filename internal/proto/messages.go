@@ -18,7 +18,8 @@ const (
 	OpRemove         Op = "Remove"
 	OpPause          Op = "Pause"
 	OpResume         Op = "Resume"
-	OpLogs           Op = "Logs"       // one-shot, returns full content
+	OpLogs           Op = "Logs"       // one-shot, returns full content (legacy, <= MaxFrameSize)
+	OpLogsStream     Op = "LogsStream" // one-shot, streams content as DataFrames + EOF (#1: no size cap)
 	OpLogsFollow     Op = "LogsFollow" // streaming: replays then follows
 	OpAttach         Op = "Attach"     // streaming bidir: PTY proxy
 	OpLoadService    Op = "LoadService"

@@ -20,7 +20,7 @@ import (
 )
 
 // Version is bumped when the wire protocol or daemon-visible behaviour changes.
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 // Daemon is the supervisor server. Construct with New and call Run to block.
 type Daemon struct {
@@ -164,11 +164,13 @@ func (d *Daemon) handleConn(conn net.Conn) {
 // isStreamOp reports whether op uses the streaming wire protocol (ack
 // Response followed by N DataFrames) rather than single Request/Response.
 func isStreamOp(op proto.Op) bool {
-	return op == proto.OpLogsFollow || op == proto.OpAttach
+	return op == proto.OpLogsStream || op == proto.OpLogsFollow || op == proto.OpAttach
 }
 
 func (d *Daemon) dispatchStream(req proto.Request, conn net.Conn) {
 	switch req.Op {
+	case proto.OpLogsStream:
+		d.handleLogsStream(req, conn)
 	case proto.OpLogsFollow:
 		d.handleLogsFollow(req, conn)
 	case proto.OpAttach:

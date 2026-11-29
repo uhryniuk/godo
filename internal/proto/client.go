@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"time"
 )
@@ -180,11 +181,70 @@ func (c *Client) Shutdown(ctx context.Context) error {
 }
 
 // Logs returns the full contents of the job's combined output.log
-// (PTY-merged stdout and stderr).
+// (PTY-merged stdout and stderr) with no size cap (#1), via the OpLogsStream
+// path. Falls back to the legacy request/response OpLogs when the daemon
+// predates 1.1 — with an actionable error if the legacy path hits its
+// 4 MiB frame limit.
 func (c *Client) Logs(ctx context.Context, target string) (*LogsResponse, error) {
+	out, err := c.logsStream(ctx, target)
+	if err == nil {
+		return out, nil
+	}
+	// Old daemons reject unknown ops with a plain error.
+	if strings.Contains(err.Error(), "unknown op") {
+		return c.logsLegacy(ctx, target)
+	}
+	return nil, err
+}
+
+func (c *Client) logsStream(ctx context.Context, target string) (*LogsResponse, error) {
+	body, _ := json.Marshal(TargetRequest{Target: target})
+
+	conn, err := c.Dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = conn.Close() }()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+
+	if err := WriteFrame(conn, Request{Op: OpLogsStream, Body: body}); err != nil {
+		return nil, err
+	}
+	var ack Response
+	if err := ReadFrame(conn, &ack); err != nil {
+		return nil, err
+	}
+	if !ack.OK {
+		return nil, fmt.Errorf("%s", ack.Error)
+	}
+
+	var sb strings.Builder
+	for {
+		var df DataFrame
+		if err := ReadFrame(conn, &df); err != nil {
+			return nil, err
+		}
+		if len(df.Data) > 0 {
+			sb.Write(df.Data)
+		}
+		if df.EOF {
+			break
+		}
+	}
+	return &LogsResponse{Output: sb.String()}, nil
+}
+
+// logsLegacy is the pre-1.1 one-shot path: a single Response frame, capped
+// at MaxFrameSize.
+func (c *Client) logsLegacy(ctx context.Context, target string) (*LogsResponse, error) {
 	body, _ := json.Marshal(TargetRequest{Target: target})
 	var out LogsResponse
 	if err := c.callTyped(ctx, Request{Op: OpLogs, Body: body}, &out); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("read response: EOF — the daemon is older than the CLI and the log exceeds its 4 MiB frame cap; run 'godo upgrade'")
+		}
 		return nil, err
 	}
 	return &out, nil
