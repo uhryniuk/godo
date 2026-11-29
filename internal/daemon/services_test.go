@@ -23,6 +23,7 @@ func startDaemonWithServiceDir(t *testing.T, files map[string]string) (sock stri
 		t.Fatalf("mktemp: %v", err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	t.Setenv("HOME", root) // job log dirs must not land in the real ~/.godo/state
 	state := filepath.Join(root, "state")
 	services := filepath.Join(root, "services")
 	if err := os.MkdirAll(state, 0o755); err != nil {
