@@ -87,6 +87,11 @@ godo rm web
 # explicit form — `--` separates godo flags from the child's:
 godo run --name web --restart on-failure -- node server.js --port 8080
 
+# Schedule the first start — the job sits pending until the time arrives.
+# Survives daemon restarts; stop/rm cancels the schedule.
+godo run --delay 30m --name nightly -- sh -c 'backup.sh'
+godo run --at 03:00 --name backup -- backup.sh
+
 # Then target by name:
 godo stop web
 godo logs -f web
@@ -159,6 +164,7 @@ Targets accept either an exact name or a hash prefix.
 | `godo start <name>`              | Start a registered service by name. Errors if already running — use `godo restart` to force. |
 | `godo template <name>`           | Scaffold `~/.godo/services/<name>.toml` and open it in `$EDITOR`. `--force` overwrites; `--no-edit` skips the editor. |
 | `godo services` (aliases: `svc`, `svcs`, `service`) | List all installed service files as a table showing command, autostart, restart policy, cron schedule, and parse status. |
+| `godo wait <targets...>`           | Block until jobs reach a terminal state. Exit 0 success / 1 failure / 124 timeout. `--any` returns on the first; `--until "pattern"` returns the moment the log matches (readiness check); `--timeout` accepts bare seconds. |
 | `godo monit` / `godo -i`         | Bubble Tea dashboard. j/k move, r restart, p pause/resume, K kill, d remove (confirm with y), Enter attaches a running job or opens the persisted log for a non-running one (j/k/g/G/PgUp/PgDn to scroll, q back). |
 | `godo run [flags] -- <cmd>...`   | Explicit form with flags (`--name`, `--restart`, `--nice`, `--env`).   |
 | `godo upgrade`                   | Stop the running supervisor so the next CLI call spawns the new binary. Lists running jobs that will die and prompts (`--yes` / `--force`). |
@@ -255,6 +261,21 @@ attach_replay_lines = 1000  # history replayed on attach / TUI log viewer (0 = u
 ```
 
 `godo list -o json` exposes `fail_streak` and `restarts_exhausted`.
+
+## Scheduling & waiting
+
+Ad-hoc jobs can be scheduled (`godo run --delay 30m …` or `--at HH:MM` /
+RFC3339) — the job sits `pending` with a WHEN column in `godo list` until its
+time arrives; the schedule survives daemon restarts, and `stop`/`rm` cancels
+it. `godo wait` makes godo scriptable end-to-end:
+
+```sh
+godo run --name etl ./etl.sh
+godo wait etl --timeout 1h && godo run --name load ./load.sh
+
+# readiness: return the moment the server logs its listening line
+godo wait srv --until "Listening on" --timeout 30
+```
 
 ## Retention & pruning
 

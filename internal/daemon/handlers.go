@@ -63,6 +63,24 @@ func (d *Daemon) dispatch(req proto.Request) proto.Response {
 	}
 }
 
+// armScheduledStart arms the delayed first start for hash (#14). The
+// callback guards make a Stop/Remove during the wait win over the timer;
+// CancelRestart in Stop/Remove/sweep cancels it outright.
+func (d *Daemon) armScheduledStart(hash string, delay time.Duration) {
+	d.runner.ScheduleRestart(hash, delay, func() {
+		if d.runner.WasStopped(hash) {
+			return
+		}
+		fresh, err := d.registry.GetCopy(hash)
+		if err != nil || fresh.State != job.Pending {
+			return
+		}
+		if err := d.runner.Start(&fresh); err != nil {
+			slog.Error("scheduled start failed", "id", fresh.ShortID(), "err", err)
+		}
+	})
+}
+
 // handleSend injects bytes into a running job's stdin via a transient
 // InputSource on the job's merger — exactly the path attach input takes,
 // so ordering with any attached human client is the documented
@@ -854,6 +872,10 @@ func (d *Daemon) handleRun(req proto.Request) proto.Response {
 	if body.Restart != "" {
 		opts = append(opts, job.WithRestart(job.RestartPolicy(body.Restart)))
 	}
+	scheduled := body.RunAfter.After(time.Now())
+	if scheduled {
+		opts = append(opts, job.WithRunAfter(body.RunAfter))
+	}
 
 	j := job.New(body.Command, body.Args, opts...)
 	if err := d.registry.Add(j); err != nil {
@@ -865,7 +887,11 @@ func (d *Daemon) handleRun(req proto.Request) proto.Response {
 		}
 		return errf("register: %v", err)
 	}
-	if err := d.runner.Start(j); err != nil {
+	if scheduled {
+		// Delayed start (#14): the job sits Pending until RunAfter, kept
+		// on the runner's timer registry (Stop/Remove cancel it).
+		d.armScheduledStart(j.Hash, time.Until(body.RunAfter))
+	} else if err := d.runner.Start(j); err != nil {
 		// Roll back the registration so we don't leak a Pending job that
 		// never started.
 		d.registry.Remove(j.Hash)

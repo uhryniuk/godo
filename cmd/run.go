@@ -23,6 +23,8 @@ var (
 	runIOnice     string
 	runRestart    string
 	runEnvDaemon  bool
+	runDelay      string
+	runAt         string
 )
 
 var runCmd = &cobra.Command{
@@ -46,6 +48,12 @@ Use '--' to separate godo flags from the child command:
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := autospawn.EnsureRunning(ctx, sock, autospawn.SpawnSupervisor); err != nil {
+			fmt.Fprintln(os.Stderr, "godo:", err)
+			os.Exit(1)
+		}
+
+		runAfter, err := parseSchedule(runDelay, runAt)
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "godo:", err)
 			os.Exit(1)
 		}
@@ -74,6 +82,7 @@ Use '--' to separate godo flags from the child command:
 			Env:        envMap,
 			Nice:       runNice,
 			Restart:    runRestart,
+			RunAfter:   runAfter,
 		}
 		if !runEnvDaemon {
 			req.EnvSnapshot = buildEnvSnapshot()
@@ -91,6 +100,39 @@ Use '--' to separate godo flags from the child command:
 	},
 }
 
+// parseSchedule resolves --delay / --at into an absolute time (#14).
+// Exactly one may be set. --at accepts "HH:MM" (today, or tomorrow if
+// already past) and RFC3339.
+func parseSchedule(delay, at string) (time.Time, error) {
+	switch {
+	case delay != "" && at != "":
+		return time.Time{}, fmt.Errorf("--delay and --at are mutually exclusive")
+	case delay != "":
+		d, err := time.ParseDuration(delay)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("--delay: %v", err)
+		}
+		if d <= 0 {
+			return time.Time{}, fmt.Errorf("--delay must be positive")
+		}
+		return time.Now().Add(d), nil
+	case at != "":
+		if t, err := time.Parse(time.RFC3339, at); err == nil {
+			return t, nil
+		}
+		if t, err := time.ParseInLocation("15:04", at, time.Local); err == nil {
+			now := time.Now()
+			t = time.Date(now.Year(), now.Month(), now.Day(), t.Hour(), t.Minute(), 0, 0, time.Local)
+			if t.Before(now) {
+				t = t.AddDate(0, 0, 1) // tomorrow
+			}
+			return t, nil
+		}
+		return time.Time{}, fmt.Errorf("--at: use HH:MM or RFC3339")
+	}
+	return time.Time{}, nil
+}
+
 func init() {
 	runCmd.Flags().StringVar(&runName, "name", "", "Custom name for the job (default: command line)")
 	runCmd.Flags().StringVar(&runWorkingDir, "working-dir", "", "Working directory for the child")
@@ -99,4 +141,6 @@ func init() {
 	runCmd.Flags().StringVar(&runIOnice, "ionice", "", "I/O priority (parsed but currently a no-op)")
 	runCmd.Flags().StringVar(&runRestart, "restart", "", "Restart policy: no | on-failure | always")
 	runCmd.Flags().BoolVar(&runEnvDaemon, "env-daemon", false, "use the daemon's environment instead of copying this shell's")
+	runCmd.Flags().StringVar(&runDelay, "delay", "", "schedule the first start (duration: 30m, 1h30m)")
+	runCmd.Flags().StringVar(&runAt, "at", "", "schedule the first start (HH:MM today/tomorrow, or RFC3339)")
 }
