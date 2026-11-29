@@ -145,6 +145,24 @@ Pass --name (or -n) before the command to label the job; afterwards
 	},
 }
 
+// pingDaemonOrExit pings the daemon (no auto-spawn) and prints a hint +
+// exits if unreachable.
+func pingDaemonOrExit() *proto.PingResponse {
+	sock := config.GetSocketPath()
+	client := proto.NewClient(sock)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	ping, err := client.Ping(ctx)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "godo: daemon not running — start any godo command to spawn it")
+		os.Exit(1)
+	}
+	return ping
+}
+
+// cliBuildShort is this CLI binary's build identifier.
+func cliBuildShort() string { return buildinfo.Short() }
+
 // consumeLeadingName strips an optional --name/-n flag (with either a
 // space-separated or =-joined value) from the head of args. Only the
 // FIRST token is considered, so 'godo sh -c "echo --name x"' still
@@ -213,7 +231,6 @@ func consumeLeadingName(args []string) (string, []string, error) {
 func Execute() {
 	rootCmd.AddCommand(
 		supervisorCmd,
-		daemonCmd,
 		listCmd,
 		stopCmd,
 		restartCmd,
@@ -224,6 +241,7 @@ func Execute() {
 		logsCmd,
 		waitCmd,
 		attachCmd,
+		daemonCmdGroup,
 		serviceCmd,
 		loadCmd,
 		reloadCmd,

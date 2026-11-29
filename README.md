@@ -172,7 +172,11 @@ Targets accept either an exact name or a hash prefix.
 | `godo version`                   | Print the daemon version and build SHA.                                |
 | `godo daemon`                    | Run the supervisor in the foreground (debug / dev).                    |
 
-Hidden: `godo supervisor` is the double-fork target invoked by auto-spawn.
+The old top-level `shutdown` / `upgrade` / `daemon` spellings still work as
+hidden deprecated aliases (notice on stderr; removal at v2.0).
+
+Hidden: `godo supervisor` is the double-fork target invoked by auto-spawn;
+`godo daemon run --fg` runs the supervisor in the foreground for debugging.
 
 ## Service files
 

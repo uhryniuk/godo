@@ -23,10 +23,15 @@ import (
 func (d *Daemon) dispatch(req proto.Request) proto.Response {
 	switch req.Op {
 	case proto.OpPing:
+		var uptime int64
+		if !d.startedAt.IsZero() {
+			uptime = int64(time.Since(d.startedAt).Seconds())
+		}
 		return ok(proto.PingResponse{
 			Version:      Version,
 			BuildVersion: buildinfo.Short(),
 			PID:          os.Getpid(),
+			UptimeSecs:   uptime,
 		})
 	case proto.OpRun:
 		return d.handleRun(req)
