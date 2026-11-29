@@ -76,7 +76,7 @@ var serviceRmCmd = &cobra.Command{
 			}
 			fmt.Printf("remove service %q (stops its job and deletes the file)? [y/N] ", name)
 			var answer string
-			fmt.Scanln(&answer)
+			_, _ = fmt.Scanln(&answer) // empty input = No
 			answer = strings.ToLower(strings.TrimSpace(answer))
 			if answer != "y" && answer != "yes" {
 				fmt.Println("aborted")
