@@ -178,6 +178,8 @@ func TestPruneRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	home := t.TempDir()
+	t.Setenv("HOME", home) // keep job log dirs out of the real ~/.godo/state
 	d := New(filepath.Join(sockDir, "godo.sock"))
 	ctx0, cancel0 := context.WithCancel(context.Background())
 	done := make(chan error, 1)
