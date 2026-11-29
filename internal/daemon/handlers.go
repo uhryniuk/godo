@@ -183,29 +183,8 @@ func (d *Daemon) handleRestart(req proto.Request) proto.Response {
 	if errResp != nil {
 		return *errResp
 	}
-	if err := d.runner.Stop(j.Hash); err != nil {
-		return errf("stop: %v", err)
-	}
-	// Wait for the old proc to actually exit before respawning. Polling
-	// registry state isn't enough: Stop sets state=Cancelled synchronously
-	// before the child has died, so a state-based wait would short-circuit
-	// and we'd end up with two processes racing for the same resources
-	// (e.g. a port). Gate on the per-proc done channel instead.
-	done, isRunning := d.runner.WaitExit(j.Hash)
-	if isRunning {
-		select {
-		case <-done:
-		case <-time.After(3 * time.Second):
-			// SIGTERM didn't land within the grace window — escalate.
-			if err := d.runner.Kill(j.Hash); err != nil {
-				return errf("escalate to SIGKILL: %v", err)
-			}
-			select {
-			case <-done:
-			case <-time.After(2 * time.Second):
-				return errf("restart: process for %s did not exit after SIGKILL", j.Name)
-			}
-		}
+	if err := d.stopAndWait(j.Hash); err != nil {
+		return errf("restart: stop: %v", err)
 	}
 	if err := d.registry.Update(j.Hash, func(j *job.Job) {
 		j.State = job.Pending
@@ -221,6 +200,40 @@ func (d *Daemon) handleRestart(req proto.Request) proto.Response {
 	}
 	snap, _ = d.registry.GetCopy(j.Hash)
 	return ok(proto.RestartResponse{Job: snap})
+}
+
+// stopAndWait terminates hash's process and waits for the exit to be fully
+// recorded: SIGCONT+SIGTERM, a 3s grace window, then SIGKILL with a further
+// 2s. Polling registry state isn't enough: Stop sets state=Cancelled
+// synchronously before the child has died, so a state-based wait would
+// short-circuit and leave two processes racing for the same resources
+// (e.g. a port). Gating on the per-proc done channel instead — the done
+// channel closes only after the watcher has recorded terminal state (see
+// runner.watch ordering).
+//
+// Shared by restart and `rm --force` (#4).
+func (d *Daemon) stopAndWait(hash string) error {
+	if err := d.runner.Stop(hash); err != nil {
+		return fmt.Errorf("stop: %w", err)
+	}
+	done, isRunning := d.runner.WaitExit(hash)
+	if !isRunning {
+		return nil
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		// SIGTERM didn't land within the grace window — escalate.
+		if err := d.runner.Kill(hash); err != nil {
+			return fmt.Errorf("escalate to SIGKILL: %w", err)
+		}
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			return fmt.Errorf("process for %s did not exit after SIGKILL", hash)
+		}
+	}
+	return nil
 }
 
 func (d *Daemon) handlePause(req proto.Request) proto.Response {
@@ -248,12 +261,28 @@ func (d *Daemon) handleResume(req proto.Request) proto.Response {
 }
 
 func (d *Daemon) handleRemove(req proto.Request) proto.Response {
-	j, errResp := d.resolveTarget(req)
-	if errResp != nil {
-		return *errResp
+	var body proto.RemoveRequest
+	if err := json.Unmarshal(req.Body, &body); err != nil {
+		return errf("decode remove: %v", err)
 	}
-	if j.State == job.Running {
-		return errf("job %s is running; stop it first", j.Name)
+	if body.Target == "" {
+		return errf("target is required")
+	}
+	j, err := d.registry.Resolve(body.Target)
+	if err != nil {
+		return errf("%s: %v", body.Target, err)
+	}
+	switch j.State {
+	case job.Running, job.Paused:
+		if !body.Force {
+			return errf("job %s is %s — stop it first (godo stop %s) or use 'godo rm --force'", j.Name, j.State, j.Name)
+		}
+		// force: terminate the live process (running or frozen) and wait for
+		// the exit to be recorded, so we never delete the log dir of, or
+		// orphan, a still-alive process (#4).
+		if err := d.stopAndWait(j.Hash); err != nil {
+			return errf("rm --force: %v", err)
+		}
 	}
 	logDir := j.LogDir
 	d.registry.Remove(j.Hash)

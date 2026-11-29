@@ -459,7 +459,7 @@ func (m Model) remove(hash string) tea.Cmd {
 		func() tea.Msg {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if _, err := client.Remove(ctx, hash); err != nil {
+			if _, err := client.Remove(ctx, hash, false); err != nil {
 				return jobsLoadedMsg{err: err}
 			}
 			return nil
