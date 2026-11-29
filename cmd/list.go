@@ -108,8 +108,12 @@ func renderListTable(jobs []job.Job) {
 	fmt.Fprintln(tw, "ID\tNAME\tSTATE\tPID\tUPTIME\tEXIT\tWHEN")
 	now := time.Now()
 	for _, j := range jobs {
+		state := string(j.State)
+		if j.BlockedOn != "" {
+			state = fmt.Sprintf("blocked:%s", j.BlockedOn)
+		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
-			j.ShortID(), j.Name, j.State, j.PID,
+			j.ShortID(), j.Name, state, j.PID,
 			uptime(j.StartedAt, j.ExitedAt, now),
 			exitStr(j.State, j.ExitCode),
 			whenStr(j.RunAfter, j.State, now),

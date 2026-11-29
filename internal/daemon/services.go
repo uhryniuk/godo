@@ -70,6 +70,12 @@ func (d *Daemon) loadServicesOnBoot() []*service.Spec {
 	if err != nil {
 		slog.Warn("service load errors at boot", "err", err)
 	}
+	// Cross-validation (#16): unknown deps / cycles / probe-less health.
+	// Services involved just stay blocked (visible in `godo service ls`)
+	// — loading never hard-fails for one bad file.
+	if err := service.ValidateSet(specs); err != nil {
+		slog.Warn("service dependency problems", "err", err)
+	}
 	return specs
 }
 
@@ -164,6 +170,24 @@ func (d *Daemon) startServiceJob(spec *service.Spec) error {
 		}
 		jobToStart = j
 	}
+	// Dependency deferral (#16): services with depends_on start only
+	// when every dependency satisfies its condition; until then the job
+	// sits pending with blocked_on set and the reconciler promotes it.
+	if len(spec.DependsOn) > 0 {
+		if unmet := d.unmetDeps(spec); len(unmet) > 0 {
+			_ = d.registry.Update(jobToStart.Hash, func(j *job.Job) {
+				j.BlockedOn = strings.Join(unmet, ",")
+			})
+			if err := d.Save(); err != nil {
+				slog.Warn("save after blocked", "err", err)
+			}
+			slog.Info("service deferred: unmet dependencies", "service", spec.Name,
+				"blocked_on", strings.Join(unmet, ","))
+			return nil
+		}
+		_ = d.registry.Update(jobToStart.Hash, func(j *job.Job) { j.BlockedOn = "" })
+	}
+
 	if err := d.runner.Start(jobToStart); err != nil {
 		if !found {
 			d.registry.Remove(jobToStart.Hash)
@@ -216,6 +240,9 @@ func (d *Daemon) reloadServices() (service.Diff, []error) {
 	var errs []error
 	if loadErr != nil {
 		errs = append(errs, loadErr)
+	}
+	if err := service.ValidateSet(next); err != nil {
+		slog.Warn("service dependency problems", "err", err)
 	}
 	diff := service.DiffSpecs(current, next)
 
