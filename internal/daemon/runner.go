@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -47,7 +48,11 @@ type Runner struct {
 	restartTimers   map[string]*time.Timer           // pending backoff restarts (#3)
 	attachClients   map[string]map[net.Conn]struct{} // live attach conns per hash (#20)
 	shuttingDown    bool                             // set by CancelAllRestarts; blocks new Starts (#14/#3 races)
-	watchers        sync.WaitGroup
+	// shutdownPublished is the atomic mirror of shuttingDown: Wait loads
+	// it for the happens-before edge with every watchers.Add (all of which
+	// complete before the Store, via mu).
+	shutdownPublished atomic.Bool
+	watchers          sync.WaitGroup
 }
 
 // ErrShuttingDown is returned by Start once CancelAllRestarts has run —
@@ -103,6 +108,7 @@ func (r *Runner) CancelAllRestarts() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.shuttingDown = true
+	r.shutdownPublished.Store(true)
 	for h, t := range r.restartTimers {
 		t.Stop()
 		delete(r.restartTimers, h)
@@ -546,12 +552,12 @@ func (r *Runner) SetOnExit(fn func(hash string, exitCode int, state job.State)) 
 // under mu in Start), which the race detector requires since Wait
 // itself runs lock-free.
 func (r *Runner) Wait() {
-	// The critical section looks empty (SA2001) but it is the point: the
-	// acquire/release pairs with Start's watchers.Add under the same mu,
-	// giving Wait a happens-before edge for the race detector. The
-	// pre-emptible no-op is deliberate; see the method comment.
-	r.mu.Lock()
-	r.watchers.Wait() //nolint:staticcheck // SA2001: intentional; see comment above
+	// The atomic load pairs with CancelAllRestarts' Store (made under mu,
+	// after which no watchers.Add can occur — registration checks the
+	// flag in the same section), giving Wait the happens-before edge the
+	// race detector needs against any in-flight Start's Add.
+	r.shutdownPublished.Load()
+	r.watchers.Wait()
 }
 
 // RegisterAttachClient tracks conn as a live attach client of hash (#20).
