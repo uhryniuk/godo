@@ -6,11 +6,13 @@
 package job
 
 import (
+	crand "crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/uhryniuk/godo/internal/config"
@@ -165,8 +167,29 @@ func New(command string, args []string, opts ...Option) *Job {
 	return j
 }
 
+// hashEntropy gives every process its own random prefix so hashes never
+// collide with entries persisted by earlier daemon runs, and hashCounter
+// guarantees intra-process uniqueness even when two identical commands
+// are added within one clock tick (macOS clock granularity made
+// same-nanosecond same-command adds overwrite each other — observed as a
+// lost registry entry in TestRegistryConcurrentSafety).
+var (
+	hashEntropy = func() []byte {
+		b := make([]byte, 8)
+		if _, err := crand.Read(b); err != nil {
+			// Fall back to nanotime+pid; collisions then require a same-tick
+			// add across a daemon restart, which LoadRegistry would surface.
+			return []byte(time.Now().Format("20060102150405.000000000"))
+		}
+		return b
+	}()
+	hashCounter atomic.Uint64
+)
+
 func generateHash(command string, args []string) string {
-	data := fmt.Sprintf("%s:%s:%d", command, strings.Join(args, " "), time.Now().UnixNano())
+	data := fmt.Sprintf("%s:%s:%d:%d:%x",
+		command, strings.Join(args, " "), time.Now().UnixNano(),
+		hashCounter.Add(1), hashEntropy)
 	sum := sha256.Sum256([]byte(data))
 	return hex.EncodeToString(sum[:])
 }
