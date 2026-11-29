@@ -18,7 +18,7 @@ const snapshotFile = "registry.json"
 // SaveRegistry writes a snapshot of r to dir/registry.json atomically
 // (write-temp-then-rename).
 func SaveRegistry(dir string, r *Registry) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create state dir: %w", err)
 	}
 	jobs := r.Snapshot()

@@ -118,7 +118,7 @@ func (r *Runner) Start(j *job.Job) error {
 	delete(r.stoppedManually, j.Hash)
 	r.mu.Unlock()
 
-	if err := os.MkdirAll(j.LogDir, 0o755); err != nil {
+	if err := os.MkdirAll(j.LogDir, 0o700); err != nil {
 		return fmt.Errorf("create log dir: %w", err)
 	}
 	logFile, err := os.OpenFile(filepath.Join(j.LogDir, outputLogName),
@@ -457,10 +457,14 @@ func (r *Runner) Wait() {
 	r.watchers.Wait()
 }
 
-// StopAll signals every currently-running job. Used by daemon shutdown.
+// StopAll signals every currently-running or paused job. Used by daemon
+// shutdown. Paused jobs must be stopped too — their watchers otherwise keep
+// the daemon from exiting (and a SIGSTOP'd child would survive shutdown as
+// an orphan; see #4/#12). Stop sends SIGCONT before SIGTERM, so frozen
+// children thaw and receive the signal.
 func (r *Runner) StopAll() {
 	for _, j := range r.registry.Snapshot() {
-		if j.State == job.Running {
+		if j.State == job.Running || j.State == job.Paused {
 			_ = r.Stop(j.Hash)
 		}
 	}

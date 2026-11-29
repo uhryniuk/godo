@@ -210,7 +210,7 @@ func (c *Client) Attach(ctx context.Context, target string) (*AttachStream, erro
 	}
 	if !ack.OK {
 		_ = conn.Close()
-		return nil, fmt.Errorf("daemon: %s", ack.Error)
+		return nil, fmt.Errorf("%s", ack.Error)
 	}
 	return &AttachStream{conn: conn}, nil
 }
@@ -310,7 +310,7 @@ func (c *Client) LogsFollow(ctx context.Context, target string, fn func(chunk []
 		return err
 	}
 	if !ack.OK {
-		return fmt.Errorf("daemon: %s", ack.Error)
+		return fmt.Errorf("%s", ack.Error)
 	}
 
 	for {
@@ -340,7 +340,7 @@ func (c *Client) callTyped(ctx context.Context, req Request, out any) error {
 		return err
 	}
 	if !resp.OK {
-		return fmt.Errorf("daemon: %s", resp.Error)
+		return fmt.Errorf("%s", resp.Error)
 	}
 	if out == nil || len(resp.Body) == 0 {
 		return nil
