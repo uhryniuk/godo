@@ -1,0 +1,164 @@
+package daemon
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/uhryniuk/godo/internal/job"
+	"github.com/uhryniuk/godo/internal/proto"
+)
+
+// TestScheduledJobFires pins #14: a job with RunAfter sits pending, then
+// starts on schedule.
+func TestScheduledJobFires(t *testing.T) {
+	sock, stop := startDaemon(t)
+	defer stop()
+
+	c := proto.NewClient(sock)
+	ctx := context.Background()
+
+	runAfter := time.Now().Add(400 * time.Millisecond)
+	resp, err := c.Run(ctx, proto.RunRequest{
+		Command:  "/bin/sh",
+		Args:     []string{"-c", "echo fired"},
+		Name:     "timer",
+		RunAfter: runAfter,
+	})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if resp.Job.State != job.Pending {
+		t.Fatalf("scheduled job should be pending, got %s", resp.Job.State)
+	}
+
+	// Not started early.
+	time.Sleep(150 * time.Millisecond)
+	list, _ := c.List(ctx)
+	for _, j := range list.Jobs {
+		if j.Hash == resp.Job.Hash && !j.StartedAt.IsZero() {
+			t.Error("job started before its RunAfter time")
+		}
+	}
+
+	waitForJobState(t, c, resp.Job.Hash, job.Completed, 3*time.Second)
+	list, _ = c.List(ctx)
+	for _, j := range list.Jobs {
+		if j.Hash == resp.Job.Hash {
+			if j.StartedAt.Before(runAfter.Add(-50 * time.Millisecond)) {
+				t.Errorf("started %v before schedule %v", j.StartedAt, runAfter)
+			}
+		}
+	}
+}
+
+// TestScheduledJobStopCancels: stopping a scheduled job cancels it —
+// nothing fires when the timer expires (#14).
+func TestScheduledJobStopCancels(t *testing.T) {
+	sock, stop := startDaemon(t)
+	defer stop()
+
+	c := proto.NewClient(sock)
+	ctx := context.Background()
+
+	resp, err := c.Run(ctx, proto.RunRequest{
+		Command:  "/bin/sh",
+		Args:     []string{"-c", "echo should-never-run"},
+		Name:     "cancelled",
+		RunAfter: time.Now().Add(300 * time.Millisecond),
+	})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if _, err := c.Stop(ctx, "cancelled"); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	time.Sleep(600 * time.Millisecond) // past the original fire time
+
+	list, _ := c.List(ctx)
+	for _, j := range list.Jobs {
+		if j.Hash == resp.Job.Hash && j.State != job.Cancelled {
+			t.Errorf("state = %s, want cancelled", j.State)
+		}
+	}
+	logs, _ := c.Logs(ctx, resp.Job.Hash)
+	if logs.Output != "" {
+		t.Errorf("cancelled job must never execute; output: %q", logs.Output)
+	}
+}
+
+// TestBootResumesScheduledJobs: past-due scheduled starts fire at boot;
+// future ones re-arm (#14).
+func TestBootResumesScheduledJobs(t *testing.T) {
+	sockDir, err := os.MkdirTemp("", "gd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	// The daemon's state dir is the socket path's parent — seed there,
+	// not under $HOME (the registry the daemon loads lives with the
+	// socket, #14 test note).
+	stateDir := sockDir
+
+	past := job.New("/bin/sh", []string{"-c", "echo past-due"})
+	past.Name = "past-due"
+	past.RunAfter = time.Now().Add(-time.Second) // overdue
+
+	future := job.New("/bin/sh", []string{"-c", "sleep 30"})
+	future.Name = "future"
+	future.RunAfter = time.Now().Add(10 * time.Second)
+
+	if err := SaveRegistry(stateDir, func() *Registry {
+		r := NewRegistry()
+		_ = r.Add(past)
+		_ = r.Add(future)
+		return r
+	}()); err != nil {
+		t.Fatal(err)
+	}
+
+	d := New(filepath.Join(sockDir, "godo.sock"))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
+	waitForSocket(t, d.socketPath, 2*time.Second)
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("daemon did not stop within 5s")
+		}
+	}()
+
+	c := proto.NewClient(d.socketPath)
+	deadline := time.Now().Add(3 * time.Second)
+	var sawPastRunning bool
+	for time.Now().Before(deadline) {
+		list, _ := c.List(ctx)
+		for _, j := range list.Jobs {
+			if j.Name == "past-due" && (j.State == job.Running || j.State == job.Completed) {
+				sawPastRunning = true
+			}
+		}
+		if sawPastRunning {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !sawPastRunning {
+		t.Error("past-due scheduled job did not start at boot")
+	}
+
+	// Future job stays pending (re-armed, not started).
+	list, _ := c.List(ctx)
+	for _, j := range list.Jobs {
+		if j.Name == "future" && j.State != job.Pending {
+			t.Errorf("future job started early: %s", j.State)
+		}
+	}
+}

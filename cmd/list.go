@@ -87,19 +87,32 @@ func filterListTable(jobs []job.Job, all bool) []job.Job {
 	return kept
 }
 
+// whenStr renders the scheduled-start column (#14): blank unless the
+// job is waiting for its RunAfter time.
+func whenStr(runAfter time.Time, state job.State, now time.Time) string {
+	if runAfter.IsZero() || state != job.Pending {
+		return ""
+	}
+	if d := runAfter.Sub(now); d > 0 && d < time.Hour {
+		return fmt.Sprintf("in %s", d.Round(time.Second))
+	}
+	return runAfter.Local().Format("15:04")
+}
+
 func renderListTable(jobs []job.Job) {
 	if len(jobs) == 0 {
 		fmt.Println("(no jobs)")
 		return
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tNAME\tSTATE\tPID\tUPTIME\tEXIT")
+	fmt.Fprintln(tw, "ID\tNAME\tSTATE\tPID\tUPTIME\tEXIT\tWHEN")
 	now := time.Now()
 	for _, j := range jobs {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
 			j.ShortID(), j.Name, j.State, j.PID,
 			uptime(j.StartedAt, j.ExitedAt, now),
 			exitStr(j.State, j.ExitCode),
+			whenStr(j.RunAfter, j.State, now),
 		)
 	}
 	_ = tw.Flush()
