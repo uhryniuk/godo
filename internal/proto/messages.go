@@ -73,10 +73,18 @@ type ListResponse struct {
 	Jobs []job.Job `json:"jobs"`
 }
 
-// TargetRequest is shared by Stop, Restart, Remove, and Logs. Target is
-// either a job name or a hash prefix.
+// TargetRequest is shared by Stop, Restart, and Logs. Target is either a
+// job name or a hash prefix.
 type TargetRequest struct {
 	Target string `json:"target"`
+}
+
+// RemoveRequest removes a job from the registry and deletes its log dir.
+// Running/Paused jobs are refused unless Force is set, which stops the
+// live process (TERM, then KILL escalation) before removing (#4).
+type RemoveRequest struct {
+	Target string `json:"target"`
+	Force  bool   `json:"force,omitempty"`
 }
 
 // StopResponse, RestartResponse, RemoveResponse all carry the affected job

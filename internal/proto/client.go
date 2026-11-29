@@ -101,9 +101,10 @@ func (c *Client) Restart(ctx context.Context, target string) (*RestartResponse, 
 }
 
 // Remove drops a stopped job from the registry and deletes its log dir.
-// Errors if the job is still running or pending.
-func (c *Client) Remove(ctx context.Context, target string) (*RemoveResponse, error) {
-	body, _ := json.Marshal(TargetRequest{Target: target})
+// Running or paused jobs are refused unless force is set, in which case the
+// live process is stopped (TERM → KILL escalation) and waited on first.
+func (c *Client) Remove(ctx context.Context, target string, force bool) (*RemoveResponse, error) {
+	body, _ := json.Marshal(RemoveRequest{Target: target, Force: force})
 	var out RemoveResponse
 	if err := c.callTyped(ctx, Request{Op: OpRemove, Body: body}, &out); err != nil {
 		return nil, err
