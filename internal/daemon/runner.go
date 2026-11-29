@@ -599,6 +599,20 @@ func (r *Runner) StealAttachClients(hash string) []net.Conn {
 	return out
 }
 
+// LivePIDs returns pid -> hash for every running job (metrics sampler
+// input, #17).
+func (r *Runner) LivePIDs() map[int]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make(map[int]string, len(r.procs))
+	for hash, rp := range r.procs {
+		if rp.cmd.Process != nil {
+			out[rp.cmd.Process.Pid] = hash
+		}
+	}
+	return out
+}
+
 // AttachCounts returns live attach-client counts per running job (#20).
 func (r *Runner) AttachCounts() map[string]int {
 	r.mu.Lock()

@@ -93,6 +93,15 @@ type ListResponse struct {
 	// (#20) — agents and humans can see who's watching before they
 	// attach.
 	Attached map[string]int `json:"attached,omitempty"`
+	// Metrics maps running-job hash → CPU/memory sample (#17). Absent for
+	// terminal jobs.
+	Metrics map[string]JobMetric `json:"metrics,omitempty"`
+}
+
+// JobMetric is one CPU/RSS sample for a running job (#17).
+type JobMetric struct {
+	CPUPercent float64 `json:"cpu_percent"` // whole-process, 100 = one full core
+	RSSKB      int64   `json:"rss_kb"`      // resident set size in KiB
 }
 
 // TargetRequest is shared by Stop, Restart, and Logs. Target is either a
