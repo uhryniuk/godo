@@ -23,6 +23,11 @@ type CliConfig struct {
 	// Editor is the command to launch when an interactive edit is needed
 	// (e.g. `godo template`). Overridden by $EDITOR at resolution time.
 	Editor string `toml:"editor"`
+
+	// Restart backoff knobs (#3). 0 keeps the built-in defaults
+	// (restart_max 20, backoff_reset_secs 60); restart_max < 0 = unlimited.
+	RestartMax       int `toml:"restart_max"`
+	BackoffResetSecs int `toml:"backoff_reset_secs"`
 }
 
 // InitConfig is an idempotent scaffolding function: it ensures every

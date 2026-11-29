@@ -33,6 +33,11 @@ type Daemon struct {
 	svc      *services
 	cron     *cronner
 
+	// Restart backoff knobs (#3), set via SetBackoffPolicy. Defaults apply
+	// when zero (defaultRestartMax / defaultBackoffResetSecs).
+	restartMax       int
+	backoffResetSecs int
+
 	listener   net.Listener
 	wg         sync.WaitGroup
 	shutdownCh chan struct{}
@@ -56,6 +61,7 @@ func New(socketPath string) *Daemon {
 	d.runner = NewRunner(d.registry, d.Save)
 	d.runner.SetOnExit(d.onJobExit)
 	d.cron = newCronner(d.spawnCronJob)
+	d.SetBackoffPolicy(BackoffPolicy{}) // install defaults
 	return d
 }
 
@@ -123,6 +129,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// Stop cron BEFORE StopAll so a tick can't spawn a new child after
 	// we've signalled the running ones.
 	d.cron.Stop()
+	// Drop pending backoff timers BEFORE StopAll so no delayed respawn can
+	// fire during or after child teardown (#3).
+	d.runner.CancelAllRestarts()
 	// Halt every supervised child and wait for their watchers to finish
 	// so no goroutine writes to the registry after we save it below.
 	d.runner.StopAll()

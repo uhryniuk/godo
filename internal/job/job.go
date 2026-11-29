@@ -79,6 +79,23 @@ func (p RestartPolicy) ShouldRestart(exitCode int) bool {
 	}
 }
 
+// BaseBackoff returns the pre-jitter restart delay for fail streak n
+// (1-based): 100ms, 500ms, 2.5s, 12.5s, capped at 30s. Callers add ±20%
+// jitter (#3) so simultaneous crash loops don't synchronize.
+func BaseBackoff(streak int) time.Duration {
+	if streak < 1 {
+		streak = 1
+	}
+	d := 100 * time.Millisecond
+	for i := 1; i < streak; i++ {
+		d *= 5
+		if d >= 30*time.Second {
+			return 30 * time.Second
+		}
+	}
+	return d
+}
+
 // Job is the persisted record of one supervised process.
 type Job struct {
 	Hash    string   `json:"hash"`
@@ -98,6 +115,14 @@ type Job struct {
 	ExitedAt     time.Time `json:"exited_at,omitempty"`
 	ExitCode     int       `json:"exit_code"`
 	RestartCount int       `json:"restart_count"`
+
+	// Restart backoff bookkeeping (#3). FailStreak is the number of
+	// consecutive fast failures; it resets after the job runs for
+	// backoff_reset_secs (default 60) or on a manual restart/start.
+	// RestartsExhausted marks a job that hit restart_max and will not be
+	// auto-restarted until manually restarted.
+	FailStreak        int  `json:"fail_streak,omitempty"`
+	RestartsExhausted bool `json:"restarts_exhausted,omitempty"`
 
 	WorkingDir string            `json:"working_dir,omitempty"`
 	Env        map[string]string `json:"env,omitempty"`
