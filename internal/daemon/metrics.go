@@ -87,6 +87,31 @@ func procSampleLinux(prev map[int]float64, ticksPerSecond float64, bodies map[in
 	return res, next
 }
 
+// psSample parses `ps -o pid=,%cpu=,rss=` output.
+func psSample(out string) (map[int]proto.JobMetric, error) {
+	res := map[int]proto.JobMetric{}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil {
+			continue
+		}
+		cpu, err := strconv.ParseFloat(fields[1], 64)
+		if err != nil {
+			continue
+		}
+		rss, err := strconv.ParseInt(fields[2], 10, 64)
+		if err != nil {
+			continue
+		}
+		res[pid] = proto.JobMetric{CPUPercent: cpu, RSSKB: rss}
+	}
+	return res, nil
+}
+
 // startMetricsLoop samples every 2s until stop closes (#17). Overhead:
 // one batched exec per tick on macOS, a handful of /proc reads on Linux.
 func (d *Daemon) startMetricsLoop(stop <-chan struct{}) {

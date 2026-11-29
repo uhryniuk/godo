@@ -23,28 +23,3 @@ func newOSSampler() procSampler {
 		return psSample(string(out))
 	}
 }
-
-// psSample parses `ps -o pid=,%cpu=,rss=` output.
-func psSample(out string) (map[int]proto.JobMetric, error) {
-	res := map[int]proto.JobMetric{}
-	for _, line := range strings.Split(out, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 3 {
-			continue
-		}
-		pid, err := strconv.Atoi(fields[0])
-		if err != nil {
-			continue
-		}
-		cpu, err := strconv.ParseFloat(fields[1], 64)
-		if err != nil {
-			continue
-		}
-		rss, err := strconv.ParseInt(fields[2], 10, 64)
-		if err != nil {
-			continue
-		}
-		res[pid] = proto.JobMetric{CPUPercent: cpu, RSSKB: rss}
-	}
-	return res, nil
-}
