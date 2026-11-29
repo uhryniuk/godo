@@ -311,6 +311,54 @@ func (d *Daemon) handleLogs(req proto.Request) proto.Response {
 	return ok(proto.LogsResponse{Output: string(body)})
 }
 
+// handleLogsStream serves the one-shot log as DataFrames + EOF, with no
+// size cap (#1). The legacy OpLogs request/response path is preserved for
+// pre-1.1 CLIs, which cannot parse the stream shape.
+func (d *Daemon) handleLogsStream(req proto.Request, conn net.Conn) {
+	var body proto.TargetRequest
+	if err := json.Unmarshal(req.Body, &body); err != nil {
+		_ = proto.WriteFrame(conn, errf("decode target: %v", err))
+		return
+	}
+	j, err := d.registry.Resolve(body.Target)
+	if err != nil {
+		_ = proto.WriteFrame(conn, errf("%s: %v", body.Target, err))
+		return
+	}
+	if err := proto.WriteFrame(conn, proto.Response{OK: true}); err != nil {
+		return
+	}
+	streamFile(conn, filepath.Join(j.LogDir, outputLogName))
+}
+
+// streamFile writes the file's content as 4 KiB DataFrames followed by an
+// EOF frame. A missing file yields an empty stream (not an error): fresh
+// jobs legitimately have no output yet.
+func streamFile(conn net.Conn, path string) {
+	f, err := os.Open(path)
+	if err != nil {
+		_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
+		return
+	}
+	defer func() { _ = f.Close() }()
+
+	buf := make([]byte, 4096)
+	for {
+		n, rerr := f.Read(buf)
+		if n > 0 {
+			chunk := make([]byte, n)
+			copy(chunk, buf[:n])
+			if err := proto.WriteFrame(conn, proto.DataFrame{Data: chunk}); err != nil {
+				return
+			}
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
+}
+
 // handleLogsFollow streams the job's combined log: first replays the
 // existing on-disk content up to the moment of subscription, then forwards
 // live writes from the multiplexer until the job exits or the client

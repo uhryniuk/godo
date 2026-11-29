@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -74,10 +75,34 @@ var logsCmd = &cobra.Command{
 			fmt.Fprintln(os.Stderr, "godo:", err)
 			os.Exit(1)
 		}
-		fmt.Print(resp.Output)
+		out := resp.Output
+		if logsTail > 0 {
+			out = tailLines(out, logsTail)
+		}
+		fmt.Print(out)
 	},
 }
 
+// tailLines returns the last n lines of s (client-side --tail; the log is
+// streamed in full either way since #1).
+func tailLines(s string, n int) string {
+	if n <= 0 {
+		return s
+	}
+	s = strings.TrimRight(s, "\n")
+	if s == "" {
+		return ""
+	}
+	lines := strings.Split(s, "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+var logsTail int
+
 func init() {
 	logsCmd.Flags().BoolVarP(&logsFollow, "follow", "f", false, "Stream log updates as they happen (Ctrl+C to stop)")
+	logsCmd.Flags().IntVarP(&logsTail, "tail", "n", 0, "Show only the last N lines (one-shot mode)")
 }
