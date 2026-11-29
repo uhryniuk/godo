@@ -43,8 +43,8 @@ type Runner struct {
 
 	mu              sync.Mutex
 	procs           map[string]*runningProc
-	stoppedManually map[string]bool        // user requested Stop; cleared on next Start
-	restartTimers   map[string]*time.Timer // pending backoff restarts (#3)
+	stoppedManually map[string]bool                  // user requested Stop; cleared on next Start
+	restartTimers   map[string]*time.Timer           // pending backoff restarts (#3)
 	attachClients   map[string]map[net.Conn]struct{} // live attach conns per hash (#20)
 	watchers        sync.WaitGroup
 }
