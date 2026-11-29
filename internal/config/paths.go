@@ -28,6 +28,20 @@ type CliConfig struct {
 	// (restart_max 20, backoff_reset_secs 60); restart_max < 0 = unlimited.
 	RestartMax       int `toml:"restart_max"`
 	BackoffResetSecs int `toml:"backoff_reset_secs"`
+
+	// AttachReplayLines caps the history replayed by `godo attach` and the
+	// TUI log viewer (#21). Absent = 1000; explicit 0 = unlimited
+	// (pointer so "absent" and "0" stay distinguishable).
+	AttachReplayLines *int `toml:"attach_replay_lines"`
+}
+
+// ResolveAttachReplayLines applies the default (1000) when the key is
+// absent; an explicit 0 means unlimited.
+func (c *CliConfig) ResolveAttachReplayLines() int {
+	if c == nil || c.AttachReplayLines == nil {
+		return 1000
+	}
+	return *c.AttachReplayLines
 }
 
 // InitConfig is an idempotent scaffolding function: it ensures every
