@@ -270,8 +270,11 @@ func (c *Client) logsLegacy(ctx context.Context, target string) (*LogsResponse, 
 // AttachStream that implements io.ReadWriter — Read returns PTY output
 // bytes from the daemon, Write sends PTY input bytes back. Resize sends
 // a window-size update. Close hangs up the connection cleanly.
-func (c *Client) Attach(ctx context.Context, target string) (*AttachStream, error) {
-	body, _ := json.Marshal(TargetRequest{Target: target})
+// Attach opens a bidirectional PTY-proxy stream to target. With steal,
+// any existing attach clients for the job are closed cleanly first — a
+// session handoff; the job keeps running (#20).
+func (c *Client) Attach(ctx context.Context, target string, steal bool) (*AttachStream, error) {
+	body, _ := json.Marshal(AttachRequest{Target: target, Steal: steal})
 	conn, err := c.Dial(ctx)
 	if err != nil {
 		return nil, err

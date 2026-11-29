@@ -70,7 +70,7 @@ func TestAttachEchoesInputThroughPTY(t *testing.T) {
 	}
 	defer func() { _, _ = c.Stop(ctx, resp.Job.Hash) }()
 
-	stream, err := c.Attach(ctx, resp.Job.Hash)
+	stream, err := c.Attach(ctx, resp.Job.Hash, false)
 	if err != nil {
 		t.Fatalf("attach: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestAttachReceivesJobOutput(t *testing.T) {
 	// attach (we only see post-subscribe bytes, mirroring tmux semantics).
 	time.Sleep(80 * time.Millisecond)
 
-	stream, err := c.Attach(ctx, resp.Job.Hash)
+	stream, err := c.Attach(ctx, resp.Job.Hash, false)
 	if err != nil {
 		t.Fatalf("attach: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestAttachToMissingJobErrors(t *testing.T) {
 	c := proto.NewClient(sock)
 	ctx := context.Background()
 
-	_, err := c.Attach(ctx, "no-such-target")
+	_, err := c.Attach(ctx, "no-such-target", false)
 	if err == nil {
 		t.Fatal("expected error attaching to missing target")
 	}
@@ -152,7 +152,7 @@ func TestAttachToCompletedJobErrors(t *testing.T) {
 	}
 	waitForJobState(t, c, resp.Job.Hash, job.Completed, 2*time.Second)
 
-	_, err = c.Attach(ctx, resp.Job.Hash)
+	_, err = c.Attach(ctx, resp.Job.Hash, false)
 	if err == nil {
 		t.Fatal("expected error attaching to completed job")
 	}
@@ -175,7 +175,7 @@ func TestAttachResizeReachesPTY(t *testing.T) {
 	}
 	defer func() { _, _ = c.Stop(ctx, resp.Job.Hash) }()
 
-	stream, err := c.Attach(ctx, resp.Job.Hash)
+	stream, err := c.Attach(ctx, resp.Job.Hash, false)
 	if err != nil {
 		t.Fatalf("attach: %v", err)
 	}

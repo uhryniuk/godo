@@ -14,6 +14,8 @@ import (
 	"github.com/uhryniuk/godo/internal/ptyproxy"
 )
 
+var attachSteal bool
+
 var attachCmd = &cobra.Command{
 	Use:   "attach <id|name>",
 	Short: "Attach your terminal to a running job's PTY",
@@ -53,7 +55,23 @@ via 'godo run'. Window resizes are forwarded.`,
 		replayCancel()
 
 		// Attach itself is unbounded — exits on detach or job end.
-		stream, err := client.Attach(context.Background(), args[0])
+		steal := attachSteal
+		if cfg := config.InitConfig(); cfg.AttachSteal != nil {
+			steal = *cfg.AttachSteal
+		}
+
+		// Visibility: warn when joining a session someone else holds (#20).
+		if !steal {
+			warnCtx, warnCancel := context.WithTimeout(context.Background(), time.Second)
+			if list, err := client.List(warnCtx); err == nil && list.Attached[args[0]] > 0 {
+				fmt.Fprintf(os.Stderr,
+					"godo: %d other client(s) attached to %s — input is shared; --steal to take over\n",
+					list.Attached[args[0]], args[0])
+			}
+			warnCancel()
+		}
+
+		stream, err := client.Attach(context.Background(), args[0], steal)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "godo:", err)
 			os.Exit(1)
@@ -80,4 +98,9 @@ func resolveDetachOpts() ([]byte, []ptyproxy.Option) {
 		return ptyproxy.DefaultDetachSequence, nil
 	}
 	return seq, []ptyproxy.Option{ptyproxy.WithDetachSequence(seq)}
+}
+
+func init() {
+	attachCmd.Flags().BoolVar(&attachSteal, "steal", false,
+		"take over the session: cleanly disconnect existing attach clients first")
 }

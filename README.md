@@ -52,6 +52,15 @@ godo logs -f d2a91e0c        # follow: replays + streams live; Ctrl+C to detach
 # prefer the tmux convention.
 godo attach d2a91e0c
 
+# Attach is shared by default (like a tmux shared pane): a second client
+# sees the same output and input interleaves — attach from two terminals
+# and try it. `godo attach --steal` hands the session over instead:
+# existing clients get a clean EOF and the job keeps running.
+godo attach --steal d2a91e0c
+# `godo list` shows an ATTACHED count per running job; the TUI marks
+# attached jobs with ⏺. Set attach_steal = true in config.toml to make
+# take-over the default.
+
 # Stop, restart, remove.
 godo stop d2a91e0c           # SIGTERM, marks Cancelled
 godo restart d2a91e0c        # same hash, fresh PID

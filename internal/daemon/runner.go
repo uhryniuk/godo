@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,8 +43,9 @@ type Runner struct {
 
 	mu              sync.Mutex
 	procs           map[string]*runningProc
-	stoppedManually map[string]bool        // user requested Stop; cleared on next Start
-	restartTimers   map[string]*time.Timer // pending backoff restarts (#3)
+	stoppedManually map[string]bool                  // user requested Stop; cleared on next Start
+	restartTimers   map[string]*time.Timer           // pending backoff restarts (#3)
+	attachClients   map[string]map[net.Conn]struct{} // live attach conns per hash (#20)
 	watchers        sync.WaitGroup
 }
 
@@ -56,6 +58,7 @@ func NewRunner(reg *Registry, saveFn func() error) *Runner {
 		procs:           make(map[string]*runningProc),
 		stoppedManually: make(map[string]bool),
 		restartTimers:   make(map[string]*time.Timer),
+		attachClients:   make(map[string]map[net.Conn]struct{}),
 	}
 }
 
@@ -324,6 +327,7 @@ func (r *Runner) watch(hash string, rp *runningProc) {
 	// once rp is gone Resize returns ErrNotFound and never touches ptmx.
 	r.mu.Lock()
 	delete(r.procs, hash)
+	delete(r.attachClients, hash) // attach streams die with the job
 	r.mu.Unlock()
 	_ = rp.ptmx.Close()
 
@@ -506,6 +510,58 @@ func (r *Runner) SetOnExit(fn func(hash string, exitCode int, state job.State)) 
 // Wait blocks until every in-flight watch goroutine has exited.
 func (r *Runner) Wait() {
 	r.watchers.Wait()
+}
+
+// RegisterAttachClient tracks conn as a live attach client of hash (#20).
+func (r *Runner) RegisterAttachClient(hash string, conn net.Conn) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.attachClients[hash] == nil {
+		r.attachClients[hash] = make(map[net.Conn]struct{})
+	}
+	r.attachClients[hash][conn] = struct{}{}
+}
+
+// UnregisterAttachClient removes conn from hash's attach set. Idempotent.
+func (r *Runner) UnregisterAttachClient(hash string, conn net.Conn) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if m, ok := r.attachClients[hash]; ok {
+		delete(m, conn)
+		if len(m) == 0 {
+			delete(r.attachClients, hash)
+		}
+	}
+}
+
+// StealAttachClients removes and returns every live attach conn for hash.
+// The caller closes them (EOF frame first) to hand the session over (#20).
+func (r *Runner) StealAttachClients(hash string) []net.Conn {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m, ok := r.attachClients[hash]
+	if !ok {
+		return nil
+	}
+	out := make([]net.Conn, 0, len(m))
+	for conn := range m {
+		out = append(out, conn)
+	}
+	delete(r.attachClients, hash)
+	return out
+}
+
+// AttachCounts returns live attach-client counts per running job (#20).
+func (r *Runner) AttachCounts() map[string]int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make(map[string]int, len(r.attachClients))
+	for hash, m := range r.attachClients {
+		if n := len(m); n > 0 {
+			out[hash] = n
+		}
+	}
+	return out
 }
 
 // DroppedTotals returns viewer-drop byte counts per running job (hash →
