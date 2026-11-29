@@ -113,8 +113,11 @@ type Job struct {
 	// so the same command can run twice (#5).
 	Named bool `json:"named,omitempty"`
 
-	StartedAt    time.Time `json:"started_at,omitempty"`
-	ExitedAt     time.Time `json:"exited_at,omitempty"`
+	StartedAt time.Time `json:"started_at,omitempty"`
+	ExitedAt  time.Time `json:"exited_at,omitempty"`
+	// RunAfter schedules the first start (pending -> running when the
+	// time arrives, #14). Zero = start immediately.
+	RunAfter     time.Time `json:"run_after,omitempty"`
 	ExitCode     int       `json:"exit_code"`
 	RestartCount int       `json:"restart_count"`
 
@@ -226,6 +229,9 @@ func WithEnvSnapshot(env map[string]string) Option {
 func WithNice(n int) Option              { return func(j *Job) { j.Nice = n } }
 func WithIOnice(s string) Option         { return func(j *Job) { j.IOnice = s } }
 func WithRestart(p RestartPolicy) Option { return func(j *Job) { j.Restart = p } }
+
+// WithRunAfter schedules the job's first start (#14).
+func WithRunAfter(t time.Time) Option    { return func(j *Job) { j.RunAfter = t } }
 func WithCron(schedule string) Option    { return func(j *Job) { j.CronSchedule = schedule } }
 func WithServiceFile(path string) Option { return func(j *Job) { j.ServiceFile = path } }
 func WithLogDir(dir string) Option       { return func(j *Job) { j.LogDir = dir } }

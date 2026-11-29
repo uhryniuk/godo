@@ -2,6 +2,7 @@ package proto
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/uhryniuk/godo/internal/job"
 )
@@ -66,8 +67,10 @@ type RunRequest struct {
 	// (pueue-style sudo -E semantics, #8). The child sees snapshot + Env
 	// overlay instead of the daemon's env. Old daemons ignore the field.
 	EnvSnapshot map[string]string `json:"env_snapshot,omitempty"`
-	Nice        int               `json:"nice,omitempty"`
-	Restart     string            `json:"restart,omitempty"`
+	// RunAfter schedules the job's first start (#14). Zero = immediately.
+	RunAfter time.Time `json:"run_after,omitempty"`
+	Nice     int       `json:"nice,omitempty"`
+	Restart  string    `json:"restart,omitempty"`
 }
 
 // RunResponse is the body of an OpRun reply.

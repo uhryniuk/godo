@@ -222,6 +222,7 @@ func Execute() {
 		rmCmd,
 		sendCmd,
 		logsCmd,
+		waitCmd,
 		attachCmd,
 		loadCmd,
 		reloadCmd,

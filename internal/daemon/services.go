@@ -74,6 +74,19 @@ func (d *Daemon) loadServicesOnBoot() []*service.Spec {
 func (d *Daemon) reconcileBootedJobs() {
 	now := time.Now()
 	for _, snap := range d.registry.Snapshot() {
+		if snap.State == job.Pending && !snap.RunAfter.IsZero() {
+			// Scheduled start survived a daemon restart (#14): past-due
+			// fires immediately, future re-arms.
+			hash := snap.Hash
+			delay := time.Until(snap.RunAfter)
+			if delay < 0 {
+				delay = 0
+			}
+			d.armScheduledStart(hash, delay)
+			slog.Info("resuming scheduled start from boot", "name", snap.Name,
+				"run_after", snap.RunAfter.Format(time.RFC3339))
+			continue
+		}
 		if snap.State != job.Running {
 			continue
 		}
