@@ -52,6 +52,8 @@ func (d *Daemon) dispatch(req proto.Request) proto.Response {
 		return d.handleListServices()
 	case proto.OpStartService:
 		return d.handleStartService(req)
+	case proto.OpSend:
+		return d.handleSend(req)
 	case proto.OpPrune:
 		return d.handlePrune(req)
 	case proto.OpShutdown:
@@ -59,6 +61,35 @@ func (d *Daemon) dispatch(req proto.Request) proto.Response {
 	default:
 		return errf("unknown op: %s", req.Op)
 	}
+}
+
+// handleSend injects bytes into a running job's stdin via a transient
+// InputSource on the job's merger — exactly the path attach input takes,
+// so ordering with any attached human client is the documented
+// interleave (#19). The bytes are visible in output.log (PTY echo),
+// keeping the log a complete record of the session.
+func (d *Daemon) handleSend(req proto.Request) proto.Response {
+	var body proto.SendRequest
+	if err := json.Unmarshal(req.Body, &body); err != nil {
+		return errf("decode SendRequest: %v", err)
+	}
+	j, err := d.registry.Resolve(body.Target)
+	if err != nil {
+		return errf("%s: %v", body.Target, err)
+	}
+	merger := d.runner.InputMerger(j.Hash)
+	if merger == nil {
+		return errf("job %s is not running — nothing to send to", j.Name)
+	}
+	if len(body.Data) == 0 {
+		return errf("nothing to send")
+	}
+	src := merger.AddSource()
+	defer src.Close() // waits for the buffered bytes to flush to the PTY
+	if err := src.Send(body.Data); err != nil {
+		return errf("send: %v", err)
+	}
+	return ok(proto.SendResponse{Bytes: len(body.Data)})
 }
 
 // handlePrune runs the retention + orphan sweeps. Default is a dry run:

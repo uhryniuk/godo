@@ -417,6 +417,17 @@ func (c *Client) LogsFollow(ctx context.Context, target string, fn func(chunk []
 	}
 }
 
+// Send injects data into a running job's stdin (#19). Errors if the job
+// is not currently running.
+func (c *Client) Send(ctx context.Context, target string, data []byte) (int, error) {
+	body, _ := json.Marshal(SendRequest{Target: target, Data: data})
+	var out SendResponse
+	if err := c.callTyped(ctx, Request{Op: OpSend, Body: body}, &out); err != nil {
+		return 0, err
+	}
+	return out.Bytes, nil
+}
+
 // Prune runs the retention + orphan sweep. apply=false is a dry run that
 // reports what would go without deleting anything (#7).
 func (c *Client) Prune(ctx context.Context, apply bool) (*PruneResponse, error) {

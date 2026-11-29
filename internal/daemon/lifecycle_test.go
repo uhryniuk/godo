@@ -682,3 +682,111 @@ func TestLogBurstComplete(t *testing.T) {
 		t.Errorf("log completeness: %d/%d unique lines present — data loss!", len(seen), lines)
 	}
 }
+
+// TestSendReachesChildStdin pins #19: send injects into the job's stdin
+// via a transient input source; bytes land in output.log (PTY echo), so
+// the log records the whole session.
+func TestSendReachesChildStdin(t *testing.T) {
+	sock, stop := startDaemon(t)
+	defer stop()
+
+	c := proto.NewClient(sock)
+	ctx := context.Background()
+
+	resp, err := c.Run(ctx, proto.RunRequest{
+		Command: "/bin/sh",
+		Args:    []string{"-c", "cat"}, // echoes stdin
+		Name:    "listener",
+	})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	waitForJobState(t, c, resp.Job.Hash, job.Running, 2*time.Second)
+
+	if _, err := c.Send(ctx, "listener", []byte("hello-from-send\n")); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	// Give the child a moment to echo.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		logs, _ := c.Logs(ctx, resp.Job.Hash)
+		if strings.Contains(logs.Output, "hello-from-send") {
+			return // passed
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	logs, _ := c.Logs(ctx, resp.Job.Hash)
+	t.Errorf("sent bytes never reached child stdin; log tail: %q", logs.Output[len(logs.Output)-min(200, len(logs.Output)):])
+}
+
+// TestSendToStoppedJobErrors: send requires a live process (#19).
+func TestSendToStoppedJobErrors(t *testing.T) {
+	sock, stop := startDaemon(t)
+	defer stop()
+
+	c := proto.NewClient(sock)
+	ctx := context.Background()
+
+	resp, err := c.Run(ctx, proto.RunRequest{Command: "/bin/sh", Args: []string{"-c", "true"}})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	waitForJobState(t, c, resp.Job.Hash, job.Completed, 2*time.Second)
+
+	_, err = c.Send(ctx, resp.Job.Hash, []byte("x\n"))
+	if err == nil {
+		t.Fatal("send to a finished job must error")
+	}
+	if !strings.Contains(err.Error(), "not running") {
+		t.Errorf("error should say not running, got: %v", err)
+	}
+}
+
+// TestSendWhileAttached: send and a human attach interleave on the same
+// merger without disturbing each other (#19 + #20 groundwork).
+func TestSendWhileAttached(t *testing.T) {
+	sock, stop := startDaemon(t)
+	defer stop()
+
+	c := proto.NewClient(sock)
+	ctx := context.Background()
+
+	resp, err := c.Run(ctx, proto.RunRequest{
+		Command: "/bin/sh",
+		Args:    []string{"-c", "cat"},
+		Name:    "both",
+	})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	waitForJobState(t, c, resp.Job.Hash, job.Running, 2*time.Second)
+
+	stream, err := c.Attach(ctx, "both")
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	defer func() { _ = stream.Close() }()
+
+	if _, err := c.Send(ctx, "both", []byte("agent-says-hi\n")); err != nil {
+		t.Fatalf("send while attached: %v", err)
+	}
+
+	buf := make([]byte, 256)
+	type rr struct {
+		n   int
+		err error
+	}
+	ch := make(chan rr, 1)
+	go func() {
+		n, err := stream.Read(buf)
+		ch <- rr{n, err}
+	}()
+	select {
+	case r := <-ch:
+		if !strings.Contains(string(buf[:r.n]), "agent-says-hi") {
+			t.Errorf("attached client should see the sent bytes echoed, got %q", string(buf[:r.n]))
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("attached client saw no output within 3s")
+	}
+}
