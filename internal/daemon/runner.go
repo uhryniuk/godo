@@ -250,14 +250,13 @@ func (r *Runner) watch(hash string, rp *runningProc) {
 	// stops; CloseAll waits for buffered input to flush before returning.
 	rp.merger.CloseAll()
 
-	// Pull rp out of procs FIRST, then close ptmx. Anyone holding the
-	// procs lock has either seen rp (and finished any ptmx operation
-	// before releasing) or no longer sees it.
-	r.mu.Lock()
-	delete(r.procs, hash)
-	r.mu.Unlock()
-	_ = rp.ptmx.Close()
-
+	// Record the terminal registry state BEFORE pulling rp out of procs
+	// (#6). WaitExit's contract — "not in the procs map ⇒ fully exited and
+	// terminal state recorded" — only holds if the update happens first.
+	// The old order (delete → update) opened a window where handleRestart
+	// could reset the job to Pending and Start a new process while this
+	// watcher was still mid-teardown; this update then clobbered the new
+	// run's state and onExit could double-spawn under on-failure/always.
 	exitCode := 0
 	if rp.cmd.ProcessState != nil {
 		exitCode = rp.cmd.ProcessState.ExitCode()
@@ -281,6 +280,14 @@ func (r *Runner) watch(hash string, rp *runningProc) {
 		shortID = j.ShortID()
 		finalState = j.State
 	})
+
+	// Pull rp out of procs AFTER the terminal update, then close ptmx.
+	// Resize remains safe: it requires the proc to still be in the map, so
+	// once rp is gone Resize returns ErrNotFound and never touches ptmx.
+	r.mu.Lock()
+	delete(r.procs, hash)
+	r.mu.Unlock()
+	_ = rp.ptmx.Close()
 
 	if err != nil && !isExpectedExitErr(err) {
 		slog.Info("job exited", "id", shortID, "name", name, "code", exitCode, "err", err)
@@ -314,9 +321,11 @@ func isExpectedExitErr(err error) bool {
 // WaitExit returns a channel that closes when hash's running proc has
 // fully exited and its watcher has recorded the terminal state, plus
 // true if there's currently a running proc to wait on. Returns
-// (nil, false) if the proc isn't in the procs map (already exited or
-// never started). Used by handleRestart to gate the respawn on actual
-// process death rather than registry-state polling.
+// (nil, false) if the proc isn't in the procs map.
+//
+// Invariant (guaranteed by watch's teardown order, #6): "not in the map"
+// means the terminal registry state is already recorded and onExit has
+// fired — callers (handleRestart) may safely reset + start a new process.
 func (r *Runner) WaitExit(hash string) (<-chan struct{}, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
