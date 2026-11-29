@@ -147,9 +147,29 @@ func TestRestartExhaustionAndManualClear(t *testing.T) {
 		}
 	}
 
-	// Manual restart clears the budget.
+	// Manual restart clears the budget. The restarted command runs long
+	// enough to observe it Running stably — with `exit 1` the respawn
+	// could fail again before the List, making FailStreak==0 unobservable
+	// (raced on slower macos runners).
 	if _, err := c.Restart(ctx, "doomed"); err != nil {
 		t.Fatalf("manual restart: %v", err)
+	}
+	deadline2 := time.Now().Add(3 * time.Second)
+	running := false
+	for time.Now().Before(deadline2) {
+		list, _ = c.List(ctx)
+		for i := range list.Jobs {
+			if list.Jobs[i].Name == "doomed" && list.Jobs[i].State == job.Running {
+				running = true
+			}
+		}
+		if running {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !running {
+		t.Fatal("restarted job never reached running")
 	}
 	list, _ = c.List(ctx)
 	for i := range list.Jobs {
@@ -162,4 +182,5 @@ func TestRestartExhaustionAndManualClear(t *testing.T) {
 			}
 		}
 	}
+	_, _ = c.Stop(ctx, "doomed")
 }
