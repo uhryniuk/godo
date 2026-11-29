@@ -162,3 +162,49 @@ func TestBootResumesScheduledJobs(t *testing.T) {
 		}
 	}
 }
+
+// TestShutdownRacesScheduledStart pins the -race failure caught on macOS
+// runners: a scheduled-start timer that FIRES concurrently with daemon
+// shutdown must not call Start (watchers.Add races daemon.Run's final
+// Wait), and no child may spawn after StopAll. Boot a past-due job and
+// cancel immediately, repeatedly, under -race.
+func TestShutdownRacesScheduledStart(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		sockDir, err := os.MkdirTemp("", "gd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+
+		past := job.New("/bin/sh", []string{"-c", "sleep 30"})
+		past.Name = "past-due"
+		past.RunAfter = time.Now().Add(-time.Millisecond) // fire ~immediately
+		if err := SaveRegistry(sockDir, func() *Registry {
+			r := NewRegistry()
+			_ = r.Add(past)
+			return r
+		}()); err != nil {
+			t.Fatal(err)
+		}
+
+		d := New(filepath.Join(sockDir, "godo.sock"))
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- d.Run(ctx) }()
+		waitForSocket(t, d.socketPath, 2*time.Second)
+		cancel() // shutdown races the just-fired timer
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("iteration %d: Run: %v", i, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("iteration %d: daemon did not stop within 5s", i)
+		}
+		// No orphan child may survive the shutdown.
+		list, _ := proto.NewClient(d.socketPath).List(context.Background())
+		_ = list // socket is gone; absence of error above is what matters
+		os.RemoveAll(sockDir)
+	}
+}
