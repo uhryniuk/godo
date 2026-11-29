@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Multiplexer fans one byte stream out to many Subscribers. Used per job
@@ -19,6 +21,9 @@ type Multiplexer struct {
 	mu          sync.Mutex
 	subscribers []*Subscriber
 	closed      bool
+	// closedDropped accumulates subscriber drop counts when Close clears
+	// the subscriber list, so DroppedTotal stays meaningful after close.
+	closedDropped uint64
 }
 
 // Subscriber receives chunks. Always read until Ch is closed; otherwise
@@ -26,9 +31,31 @@ type Multiplexer struct {
 // Multiplexer.
 type Subscriber struct {
 	Ch      chan []byte
+	policy  deliveryPolicy
 	dropped uint64
 	mux     *Multiplexer
 }
+
+// deliveryPolicy selects what happens when a subscriber's buffer is full
+// (#2).
+type deliveryPolicy int
+
+const (
+	// PolicyDrop: live viewers (logs -f, attach). Never blocks the
+	// producer; missed bytes are counted in Dropped(). The durable log
+	// file is unaffected.
+	PolicyDrop deliveryPolicy = iota
+	// PolicyBlock: the on-disk log writer. Applies backpressure to the PTY
+	// reader — and through the kernel PTY buffer, to the child — instead
+	// of losing data: the log file must be complete. A safety valve bounds
+	// a single send's stall so a pathological disk can't wedge the daemon.
+	PolicyBlock
+)
+
+// muxBlockTimeout bounds a single blocking send. Rarely hit: the block
+// consumer is the log-writer goroutine, which always drains. Var (not
+// const) so tests can shorten the valve.
+var muxBlockTimeout = 5 * time.Second
 
 // NewMultiplexer constructs a Multiplexer. bufSize controls the per-
 // subscriber channel buffer (in chunks, not bytes).
@@ -39,14 +66,26 @@ func NewMultiplexer(bufSize int) *Multiplexer {
 	return &Multiplexer{bufSize: bufSize}
 }
 
-// Subscribe registers a new subscriber. The returned subscriber's Ch is
-// closed on Cancel or when the Multiplexer is Closed.
+// Subscribe registers a new drop-policy subscriber (live viewers). The
+// returned subscriber's Ch is closed on Cancel or when the Multiplexer is
+// Closed.
 func (m *Multiplexer) Subscribe() *Subscriber {
+	return m.subscribe(PolicyDrop)
+}
+
+// SubscribeBlock registers a block-policy subscriber (durable writers).
+// Sends apply backpressure to the producer instead of dropping data (#2).
+func (m *Multiplexer) SubscribeBlock() *Subscriber {
+	return m.subscribe(PolicyBlock)
+}
+
+func (m *Multiplexer) subscribe(policy deliveryPolicy) *Subscriber {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := &Subscriber{
-		Ch:  make(chan []byte, m.bufSize),
-		mux: m,
+		Ch:     make(chan []byte, m.bufSize),
+		policy: policy,
+		mux:    m,
 	}
 	if m.closed {
 		close(s.Ch)
@@ -83,8 +122,15 @@ func (m *Multiplexer) SubscribeWithLockedSnapshot(snapshot func() (any, error)) 
 // caller may reuse p. Always returns len(p), nil — Multiplexer is
 // effectively a sink, never an error source.
 //
-// Sends are non-blocking (drop on full buffer), so holding the mu for
-// the full fanout costs only a few atomic operations per subscriber.
+// Per-subscriber delivery follows the subscriber's policy (#2):
+//   - PolicyDrop (viewers): non-blocking send, drop + count on a full
+//     buffer.
+//   - PolicyBlock (the log writer): blocking send — backpressure to the
+//     producer instead of data loss. mu is held for the whole fanout, so
+//     a stalled block-send delays Cancel/Close until the safety valve
+//     (muxBlockTimeout) fires; that's bounded and rare (the consumer
+//     always drains).
+//
 // Cancel and Subscribe take the same lock, so a subscriber's channel
 // cannot be closed mid-send.
 func (m *Multiplexer) Write(p []byte) (int, error) {
@@ -100,13 +146,38 @@ func (m *Multiplexer) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	for _, s := range m.subscribers {
+		if s.policy == PolicyDrop {
+			select {
+			case s.Ch <- chunk:
+			default:
+				atomic.AddUint64(&s.dropped, uint64(len(chunk)))
+			}
+			continue
+		}
+		// PolicyBlock: hold the chunk until the consumer drains. The
+		// valve drops + counts if the consumer is pathological, so the
+		// daemon can never wedge forever on one slow disk.
 		select {
 		case s.Ch <- chunk:
-		default:
+		case <-time.After(muxBlockTimeout):
 			atomic.AddUint64(&s.dropped, uint64(len(chunk)))
+			slog.Warn("log writer stalled past valve; dropped chunk",
+				"stalled_bytes", len(chunk), "total_dropped", atomic.LoadUint64(&s.dropped))
 		}
 	}
 	return len(p), nil
+}
+
+// DroppedTotal returns the sum of bytes dropped across all subscribers
+// (any policy). Used to surface viewer drops per job in `list` (#2).
+func (m *Multiplexer) DroppedTotal() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	total := m.closedDropped
+	for _, s := range m.subscribers {
+		total += atomic.LoadUint64(&s.dropped)
+	}
+	return total
 }
 
 // Close terminates every subscriber and rejects future Subscribe calls.
@@ -119,6 +190,7 @@ func (m *Multiplexer) Close() {
 	}
 	m.closed = true
 	for _, s := range m.subscribers {
+		atomic.AddUint64(&m.closedDropped, atomic.LoadUint64(&s.dropped))
 		close(s.Ch)
 	}
 	m.subscribers = nil

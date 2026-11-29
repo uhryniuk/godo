@@ -393,7 +393,13 @@ func (d *Daemon) handleLogsFollow(req proto.Request, conn net.Conn) {
 		}
 	}
 
-	_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
+	// Tell the viewer how much it personally missed (buffer-full drops).
+	// The on-disk log file is complete regardless (#2).
+	eof := proto.DataFrame{EOF: true}
+	if sub != nil {
+		eof.Dropped = sub.Dropped()
+	}
+	_ = proto.WriteFrame(conn, eof)
 }
 
 // handleAttach is the bidirectional PTY-proxy stream. The daemon
@@ -573,7 +579,10 @@ func (d *Daemon) handleRun(req proto.Request) proto.Response {
 }
 
 func (d *Daemon) handleList() proto.Response {
-	return ok(proto.ListResponse{Jobs: d.registry.Snapshot()})
+	return ok(proto.ListResponse{
+		Jobs:    d.registry.Snapshot(),
+		Dropped: d.runner.DroppedTotals(),
+	})
 }
 
 func errf(format string, args ...any) proto.Response {

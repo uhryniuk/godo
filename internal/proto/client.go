@@ -280,12 +280,17 @@ func (s *AttachStream) Close() error {
 // log content then forwards live writes. fn is called for every chunk.
 // Returns when the daemon sends an EOF frame, the connection breaks,
 // ctx is cancelled, or fn returns an error.
-func (c *Client) LogsFollow(ctx context.Context, target string, fn func(chunk []byte) error) error {
+// LogsFollow streams the job's log: fn receives each chunk until the job
+// exits or ctx is cancelled. The returned dropped count is the bytes this
+// subscription missed (buffer-full viewer drops) — the on-disk log file is
+// complete regardless (#2).
+func (c *Client) LogsFollow(ctx context.Context, target string, fn func(chunk []byte) error) (uint64, error) {
+	var dropped uint64
 	body, _ := json.Marshal(TargetRequest{Target: target})
 
 	conn, err := c.Dial(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = conn.Close() }()
 
@@ -304,31 +309,34 @@ func (c *Client) LogsFollow(ctx context.Context, target string, fn func(chunk []
 	}()
 
 	if err := WriteFrame(conn, Request{Op: OpLogsFollow, Body: body}); err != nil {
-		return err
+		return 0, err
 	}
 	var ack Response
 	if err := ReadFrame(conn, &ack); err != nil {
-		return err
+		return 0, err
 	}
 	if !ack.OK {
-		return fmt.Errorf("%s", ack.Error)
+		return 0, fmt.Errorf("%s", ack.Error)
 	}
 
 	for {
 		var df DataFrame
 		if err := ReadFrame(conn, &df); err != nil {
 			if errors.Is(err, io.EOF) {
-				return nil
+				return dropped, nil
 			}
-			return err
+			return dropped, err
+		}
+		if df.Dropped > 0 {
+			dropped = df.Dropped
 		}
 		if len(df.Data) > 0 {
 			if err := fn(df.Data); err != nil {
-				return err
+				return dropped, err
 			}
 		}
 		if df.EOF {
-			return nil
+			return dropped, nil
 		}
 	}
 }

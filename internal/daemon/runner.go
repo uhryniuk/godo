@@ -162,7 +162,9 @@ func (r *Runner) Start(j *job.Job) error {
 	}
 
 	mux := NewMultiplexer(64)
-	logSub := mux.Subscribe()
+	// The durable log writer uses block policy: backpressure instead of
+	// silent data loss (#2). Live viewers keep drop policy.
+	logSub := mux.SubscribeBlock()
 	merger := NewInputMerger(ptmx)
 
 	rp := &runningProc{
@@ -464,6 +466,20 @@ func (r *Runner) SetOnExit(fn func(hash string, exitCode int, state job.State)) 
 // Wait blocks until every in-flight watch goroutine has exited.
 func (r *Runner) Wait() {
 	r.watchers.Wait()
+}
+
+// DroppedTotals returns viewer-drop byte counts per running job (hash →
+// bytes). Jobs without a live mux are absent (#2).
+func (r *Runner) DroppedTotals() map[string]uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make(map[string]uint64, len(r.procs))
+	for hash, rp := range r.procs {
+		if d := rp.mux.DroppedTotal(); d > 0 {
+			out[hash] = d
+		}
+	}
+	return out
 }
 
 // StopAll signals every currently-running or paused job. Used by daemon

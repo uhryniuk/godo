@@ -53,13 +53,18 @@ var logsCmd = &cobra.Command{
 				cancel()
 			}()
 
-			err := client.LogsFollow(ctx, args[0], func(chunk []byte) error {
+			dropped, err := client.LogsFollow(ctx, args[0], func(chunk []byte) error {
 				_, werr := os.Stdout.Write(chunk)
 				return werr
 			})
 			if err != nil && ctx.Err() == nil {
 				fmt.Fprintln(os.Stderr, "godo:", err)
 				os.Exit(1)
+			}
+			if dropped > 0 {
+				fmt.Fprintf(os.Stderr,
+					"[godo: %d bytes were dropped from this live view — your terminal could not keep up; the on-disk log file is complete (godo logs %s)]\n",
+					dropped, args[0])
 			}
 			return
 		}
