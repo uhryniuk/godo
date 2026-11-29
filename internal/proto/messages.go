@@ -85,6 +85,16 @@ type TargetRequest struct {
 	Target string `json:"target"`
 }
 
+// LogsStreamRequest targets OpLogsStream. TailLines > 0 asks the daemon
+// to stream only the last N lines (plus a truncation marker when the
+// history was cut) — used by attach replay and the TUI viewer (#21).
+// Older daemons that only understand the plain TargetRequest JSON still
+// decode this fine (target is present; tail is ignored).
+type LogsStreamRequest struct {
+	Target    string `json:"target"`
+	TailLines int    `json:"tail_lines,omitempty"`
+}
+
 // RemoveRequest removes a job from the registry and deletes its log dir.
 // Running/Paused jobs are refused unless Force is set, which stops the
 // live process (TERM, then KILL escalation) before removing (#4).
