@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math/rand"
 	"net"
 	"os"
 	"path/filepath"
@@ -186,11 +187,14 @@ func (d *Daemon) handleRestart(req proto.Request) proto.Response {
 	if err := d.stopAndWait(j.Hash); err != nil {
 		return errf("restart: stop: %v", err)
 	}
+	// Manual restart clears the backoff budget (#3): a human said go.
 	if err := d.registry.Update(j.Hash, func(j *job.Job) {
 		j.State = job.Pending
 		j.PID = 0
 		j.ExitCode = 0
 		j.ExitedAt = time.Time{}
+		j.FailStreak = 0
+		j.RestartsExhausted = false
 	}); err != nil {
 		return errf("reset: %v", err)
 	}
@@ -285,6 +289,7 @@ func (d *Daemon) handleRemove(req proto.Request) proto.Response {
 		}
 	}
 	logDir := j.LogDir
+	d.runner.CancelRestart(j.Hash) // a pending backoff respawn must not fire post-remove (#3)
 	d.registry.Remove(j.Hash)
 	if logDir != "" {
 		if err := os.RemoveAll(logDir); err != nil {
@@ -483,8 +488,39 @@ func (d *Daemon) handleAttach(req proto.Request, conn net.Conn) {
 	}
 }
 
-// onJobExit applies the restart policy. Called from runner.watch after
-// the terminal state is recorded.
+// BackoffPolicy configures restart backoff (#3). Zero values keep the
+// defaults; RestartMax < 0 means unlimited retries.
+type BackoffPolicy struct {
+	RestartMax       int
+	BackoffResetSecs int
+}
+
+const (
+	defaultRestartMax       = 20
+	defaultBackoffResetSecs = 60
+)
+
+// SetBackoffPolicy installs restart backoff knobs (from config.toml
+// restart_max / backoff_reset_secs). Call before Run.
+func (d *Daemon) SetBackoffPolicy(p BackoffPolicy) {
+	if p.RestartMax == 0 {
+		p.RestartMax = defaultRestartMax
+	}
+	if p.BackoffResetSecs == 0 {
+		p.BackoffResetSecs = defaultBackoffResetSecs
+	}
+	d.restartMax = p.RestartMax
+	d.backoffResetSecs = p.BackoffResetSecs
+}
+
+// jitter widens or narrows d by up to ±20% so simultaneous crash loops
+// don't synchronize their retry ticks.
+func jitter(d time.Duration) time.Duration {
+	return d + time.Duration(float64(d)*(0.4*rand.Float64()-0.2))
+}
+
+// onJobExit applies the restart policy with exponential backoff (#3).
+// Called from runner.watch after the terminal state is recorded.
 func (d *Daemon) onJobExit(hash string, exitCode int, state job.State) {
 	if state == job.Cancelled {
 		return // user-requested stop, no auto restart
@@ -499,11 +535,36 @@ func (d *Daemon) onJobExit(hash string, exitCode int, state job.State) {
 	if err != nil {
 		return
 	}
-	if !snap.Restart.ShouldRestart(exitCode) {
+	if snap.Restart == job.RestartNo || !snap.Restart.ShouldRestart(exitCode) {
 		return
 	}
+
+	// Streak resets after a stable run (backoff_reset_secs, default 60):
+	// a job that ran fine for a while and then failed starts over cheap.
+	streak := snap.FailStreak + 1
+	if !snap.StartedAt.IsZero() &&
+		time.Since(snap.StartedAt) >= time.Duration(d.backoffResetSecs)*time.Second {
+		streak = 1
+	}
+
+	// Budget: after restart_max consecutive fast failures, stop trying
+	// until a human intervenes.
+	if d.restartMax > 0 && streak > d.restartMax {
+		_ = d.registry.Update(hash, func(j *job.Job) {
+			j.FailStreak = streak
+			j.RestartsExhausted = true
+		})
+		slog.Warn("restart budget exhausted; leaving job failed",
+			"id", snap.ShortID(), "name", snap.Name, "streak", streak,
+			"max", d.restartMax, "hint", "godo restart <name> clears the budget")
+		return
+	}
+
+	delay := jitter(job.BaseBackoff(streak))
 	if err := d.registry.Update(hash, func(j *job.Job) {
 		j.RestartCount++
+		j.FailStreak = streak
+		j.RestartsExhausted = false
 		j.State = job.Pending
 		j.PID = 0
 		j.ExitCode = 0
@@ -512,13 +573,23 @@ func (d *Daemon) onJobExit(hash string, exitCode int, state job.State) {
 		slog.Warn("restart: reset failed", "id", snap.ShortID(), "err", err)
 		return
 	}
-	fresh, err := d.registry.GetCopy(hash)
-	if err != nil {
-		return
-	}
-	if err := d.runner.Start(&fresh); err != nil {
-		slog.Error("restart: start failed", "id", fresh.ShortID(), "err", err)
-	}
+	slog.Info("restart scheduled", "id", snap.ShortID(), "name", snap.Name,
+		"streak", streak, "delay", delay.Round(time.Millisecond))
+
+	// Arm the delayed respawn. Guards inside the callback make a user Stop
+	// or Remove during the wait win over the timer.
+	d.runner.ScheduleRestart(hash, delay, func() {
+		if d.runner.WasStopped(hash) {
+			return
+		}
+		fresh, err := d.registry.GetCopy(hash)
+		if err != nil || fresh.State != job.Pending {
+			return
+		}
+		if err := d.runner.Start(&fresh); err != nil {
+			slog.Error("restart: start failed", "id", fresh.ShortID(), "err", err)
+		}
+	})
 }
 
 func (d *Daemon) handleRun(req proto.Request) proto.Response {

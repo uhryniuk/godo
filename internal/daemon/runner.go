@@ -42,7 +42,8 @@ type Runner struct {
 
 	mu              sync.Mutex
 	procs           map[string]*runningProc
-	stoppedManually map[string]bool // user requested Stop; cleared on next Start
+	stoppedManually map[string]bool        // user requested Stop; cleared on next Start
+	restartTimers   map[string]*time.Timer // pending backoff restarts (#3)
 	watchers        sync.WaitGroup
 }
 
@@ -54,6 +55,41 @@ func NewRunner(reg *Registry, saveFn func() error) *Runner {
 		saveFn:          saveFn,
 		procs:           make(map[string]*runningProc),
 		stoppedManually: make(map[string]bool),
+		restartTimers:   make(map[string]*time.Timer),
+	}
+}
+
+// ScheduleRestart arms (or replaces) the pending backoff restart for hash.
+// The timer fires fn on its own goroutine via time.AfterFunc semantics.
+// Cancelled by Stop, CancelRestart, or CancelAllRestarts — a user stop or
+// daemon shutdown always wins over a pending respawn (#3).
+func (r *Runner) ScheduleRestart(hash string, delay time.Duration, fn func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if old, ok := r.restartTimers[hash]; ok {
+		old.Stop()
+	}
+	r.restartTimers[hash] = time.AfterFunc(delay, fn)
+}
+
+// CancelRestart drops any pending backoff restart for hash. No-op if none.
+func (r *Runner) CancelRestart(hash string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if t, ok := r.restartTimers[hash]; ok {
+		t.Stop()
+		delete(r.restartTimers, hash)
+	}
+}
+
+// CancelAllRestarts drops every pending backoff restart. Used by daemon
+// shutdown so a timer can't spawn a child after StopAll (#3).
+func (r *Runner) CancelAllRestarts() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for h, t := range r.restartTimers {
+		t.Stop()
+		delete(r.restartTimers, h)
 	}
 }
 
@@ -361,6 +397,10 @@ func (r *Runner) Stop(hash string) error {
 	r.mu.Lock()
 	r.stoppedManually[hash] = true
 	rp, isRunning := r.procs[hash]
+	if t, ok := r.restartTimers[hash]; ok {
+		t.Stop()
+		delete(r.restartTimers, hash)
+	}
 	r.mu.Unlock()
 
 	if !isRunning {

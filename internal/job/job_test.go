@@ -3,6 +3,7 @@ package job
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStateCanTransition(t *testing.T) {
@@ -150,5 +151,26 @@ func TestOptionsApply(t *testing.T) {
 	}
 	if j.CronSchedule != "*/5 * * * *" {
 		t.Errorf("CronSchedule: %s", j.CronSchedule)
+	}
+}
+
+// TestBaseBackoffSequence pins the #3 delay curve: 100ms, 500ms, 2.5s,
+// 12.5s, then capped at 30s.
+func TestBaseBackoffSequence(t *testing.T) {
+	want := []time.Duration{
+		100 * time.Millisecond,
+		500 * time.Millisecond,
+		2500 * time.Millisecond,
+		12500 * time.Millisecond,
+		30 * time.Second,
+		30 * time.Second,
+	}
+	for i, w := range want {
+		if got := BaseBackoff(i + 1); got != w {
+			t.Errorf("BaseBackoff(%d) = %v, want %v", i+1, got, w)
+		}
+	}
+	if got := BaseBackoff(0); got != 100*time.Millisecond {
+		t.Errorf("BaseBackoff(0) should clamp to first step, got %v", got)
 	}
 }

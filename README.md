@@ -212,6 +212,25 @@ schedule = "0 3 * * *"          # 3am every day
 
 `@every 30s`, `@hourly`, and `@daily` work too.
 
+## Restart backoff
+
+Jobs with a restart policy don't respawn in a tight loop when they keep
+crashing. After each consecutive fast failure the next attempt is delayed
+by `100ms → 500ms → 2.5s → 12.5s → 30s` (±20% jitter so crash loops don't
+synchronize). The streak resets once a job stays up for
+`backoff_reset_secs`, and a manual `godo restart` always clears it.
+
+After `restart_max` consecutive failures (default 20) the daemon gives up
+and marks the job `restarts_exhausted` — it stays failed until you restart
+it. Both knobs live in `~/.godo/config.toml`:
+
+```toml
+restart_max = 20            # auto-restart budget (0 = default, <0 = unlimited)
+backoff_reset_secs = 60     # stable-run time that resets the failure streak
+```
+
+`godo list -o json` exposes `fail_streak` and `restarts_exhausted`.
+
 ## Roadmap
 
 v1 is feature-complete. Things on deck for **v2**, scoped after a dogfooding window:

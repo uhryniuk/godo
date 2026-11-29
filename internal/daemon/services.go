@@ -117,6 +117,8 @@ func (d *Daemon) startServiceJob(spec *service.Spec) error {
 			j.PID = 0
 			j.ExitCode = 0
 			j.ExitedAt = time.Time{}
+			j.FailStreak = 0
+			j.RestartsExhausted = false
 			j.Name = spec.Name
 			j.Command = spec.Command
 			j.Args = spec.Args
