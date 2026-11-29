@@ -49,7 +49,7 @@ var listCmd = &cobra.Command{
 
 		switch listOutput {
 		case "json":
-			renderListJSON(resp.Jobs)
+			renderListJSON(resp.Jobs, resp.Dropped)
 		default:
 			renderListTable(resp.Jobs)
 		}
@@ -81,13 +81,34 @@ func renderListTable(jobs []job.Job) {
 // renderListJSON emits the full job records as a JSON array. Empty
 // becomes []. Always emits an array — scripts can `jq length` etc.
 // without special-casing the no-jobs response.
-func renderListJSON(jobs []job.Job) {
+func renderListJSON(jobs []job.Job, dropped map[string]uint64) {
 	if jobs == nil {
 		jobs = []job.Job{}
 	}
+	// Merge per-job viewer-drop counts (#2) as dropped_bytes on each job
+	// object, preserving the documented array shape (`jq '.[] …'`).
+	out := make([]json.RawMessage, 0, len(jobs))
+	for i := range jobs {
+		body, err := json.Marshal(jobs[i])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "godo:", err)
+			os.Exit(1)
+		}
+		if d := dropped[jobs[i].Hash]; d > 0 {
+			var m map[string]any
+			if err := json.Unmarshal(body, &m); err == nil {
+				m["dropped_bytes"] = d
+				if body, err = json.Marshal(m); err == nil {
+					out = append(out, body)
+					continue
+				}
+			}
+		}
+		out = append(out, body)
+	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(jobs); err != nil {
+	if err := enc.Encode(out); err != nil {
 		fmt.Fprintln(os.Stderr, "godo:", err)
 		os.Exit(1)
 	}

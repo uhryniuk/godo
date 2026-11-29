@@ -123,7 +123,7 @@ Targets accept either an exact name or a hash prefix.
 - One daemon per user, listening on `~/.godo/state/godo.sock`.
 - First `godo` invocation acquires a flock on `~/.godo/state/godo.sock.lock`, double-forks `godo supervisor` with `Setsid`, and polls until the socket is ready. Concurrent invocations spawn exactly one daemon.
 - Children run under a real PTY (`creack/pty`) so jobs see a TTY, and stdout/stderr land in one combined `output.log`.
-- The output Multiplexer fans PTY reads out to the log writer plus any active `logs -f` and `attach` clients with a drop-on-full policy — slow consumers can never block the producer.
+- The output Multiplexer fans PTY reads out to the log writer plus any active `logs -f` and `attach` clients. The on-disk log writer uses **backpressure** — the log file is always complete, even under burst output — while live viewers use drop-on-full with a byte counter (surfaced via `list -o json` and a footer on `logs -f` exit) so a slow terminal never blocks the producer.
 - An InputMerger sits in front of the PTY master for the input direction. Today only `attach` registers a source; the v2 `godo pipe` will register sending jobs as additional sources without touching the write path.
 - Daemon state persists to `~/.godo/state/registry.json` (atomic write, corrupt-tolerant load) so a restarted daemon remembers what was previously running. Children themselves do not yet survive a daemon restart.
 - Logout-only by design: jobs survive your shell exit but are gone after a reboot. No system-level installation required.

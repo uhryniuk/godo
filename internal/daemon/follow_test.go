@@ -44,7 +44,7 @@ func TestLogsFollowNoGapAcrossReplayBoundary(t *testing.T) {
 	followCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	err = c.LogsFollow(followCtx, resp.Job.Hash, func(chunk []byte) error {
+	dropped, err := c.LogsFollow(followCtx, resp.Job.Hash, func(chunk []byte) error {
 		mu.Lock()
 		got.Write(chunk)
 		// Stop reading as soon as we see 100 — the daemon will keep its
@@ -61,6 +61,9 @@ func TestLogsFollowNoGapAcrossReplayBoundary(t *testing.T) {
 	// error from ReadFrame. That's expected.
 	if err != nil && followCtx.Err() == nil {
 		t.Fatalf("LogsFollow: %v", err)
+	}
+	if dropped > 0 {
+		t.Errorf("fast consumer should not drop, got %d bytes dropped", dropped)
 	}
 
 	mu.Lock()

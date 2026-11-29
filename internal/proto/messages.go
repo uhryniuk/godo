@@ -69,8 +69,13 @@ type RunResponse struct {
 }
 
 // ListResponse is the body of an OpList reply.
+// ListResponse carries the jobs plus per-job viewer-drop byte counts
+// (hash → bytes; absent = no drops) for running jobs (#2).
 type ListResponse struct {
 	Jobs []job.Job `json:"jobs"`
+	// Dropped maps running-job hash → bytes its live viewers missed
+	// (buffers full). The on-disk log is always complete (#2).
+	Dropped map[string]uint64 `json:"dropped,omitempty"`
 }
 
 // TargetRequest is shared by Stop, Restart, and Logs. Target is either a
@@ -126,6 +131,10 @@ type DataFrame struct {
 	Data   []byte `json:"data,omitempty"` // base64 in JSON
 	Resize *Size  `json:"resize,omitempty"`
 	EOF    bool   `json:"eof,omitempty"`
+	// Dropped (EOF frames only, logs -f): bytes this viewer's subscription
+	// missed because its buffer was full. The durable log file is complete;
+	// this is viewer loss only (#2).
+	Dropped uint64 `json:"dropped,omitempty"`
 }
 
 // Size is a terminal window size in cells. Cols is across, Rows is down.

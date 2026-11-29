@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -640,5 +641,42 @@ func TestRunSameCommandTwice(t *testing.T) {
 	}
 	if r2.Job.Name != r1.Job.Name+"-2" {
 		t.Errorf("second run name should be %q, got %q", r1.Job.Name+"-2", r2.Job.Name)
+	}
+}
+
+// TestLogBurstComplete pins audit finding #2 end-to-end: a high-volume
+// job's output.log must contain every line — the on-disk log writer uses
+// block policy (backpressure) instead of the viewers' drop policy.
+func TestLogBurstComplete(t *testing.T) {
+	if testing.Short() {
+		t.Skip("volume test")
+	}
+	sock, stop := startDaemon(t)
+	defer stop()
+
+	c := proto.NewClient(sock)
+	ctx := context.Background()
+
+	const lines = 50000
+	resp, err := c.Run(ctx, proto.RunRequest{
+		Command: "/bin/sh",
+		Args:    []string{"-c", "i=0; while [ $i -lt " + strconv.Itoa(lines) + " ]; do echo \"line-$i\"; i=$((i+1)); done"},
+	})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	waitForJobState(t, c, resp.Job.Hash, job.Completed, 60*time.Second)
+
+	body, err := os.ReadFile(filepath.Join(resp.Job.LogDir, "output.log"))
+	if err != nil {
+		t.Fatalf("read output.log: %v", err)
+	}
+	text := strings.ReplaceAll(string(body), "\r\n", "\n")
+	seen := make(map[string]bool)
+	for _, l := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+		seen[l] = true
+	}
+	if len(seen) != lines {
+		t.Errorf("log completeness: %d/%d unique lines present — data loss!", len(seen), lines)
 	}
 }
