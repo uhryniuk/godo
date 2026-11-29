@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -137,5 +138,60 @@ func TestRegistryConcurrentSafety(t *testing.T) {
 	wg.Wait()
 	if got := r.All(); len(got) != int(atomic.LoadInt32(&added)) {
 		t.Errorf("registry size %d, expected %d", len(got), added)
+	}
+}
+
+// TestAddImplicitNameSuffixing pins #5: the same command can run twice —
+// implicit (command-line-derived) names dedupe with -N suffixes, explicit
+// names stay exclusive, and explicit names always win collisions.
+func TestAddImplicitNameSuffixing(t *testing.T) {
+	reg := NewRegistry()
+
+	mk := func(hash, name string, named bool) *job.Job {
+		j := job.New("/bin/true", nil)
+		j.Hash = hash
+		j.Name = name
+		j.Named = named
+		return j
+	}
+
+	// Two identical implicit names: second gets -2, third -3.
+	if err := reg.Add(mk("a", "sh -c echo hi", false)); err != nil {
+		t.Fatalf("add 1: %v", err)
+	}
+	j2 := mk("b", "sh -c echo hi", false)
+	if err := reg.Add(j2); err != nil {
+		t.Fatalf("add 2 (should suffix, not error): %v", err)
+	}
+	if j2.Name != "sh -c echo hi-2" {
+		t.Errorf("implicit collision should suffix to -2, got %q", j2.Name)
+	}
+	j3 := mk("c", "sh -c echo hi", false)
+	if err := reg.Add(j3); err != nil {
+		t.Fatalf("add 3: %v", err)
+	}
+	if j3.Name != "sh -c echo hi-3" {
+		t.Errorf("third implicit should be -3, got %q", j3.Name)
+	}
+
+	// Explicit duplicate is still refused.
+	if err := reg.Add(mk("d", "web", true)); err != nil {
+		t.Fatalf("add explicit web: %v", err)
+	}
+	err := reg.Add(mk("e", "web", true))
+	if !errors.Is(err, ErrNameTaken) {
+		t.Errorf("explicit duplicate should be ErrNameTaken, got %v", err)
+	}
+	if !strings.Contains(err.Error(), `"web"`) {
+		t.Errorf("error should quote the actual name, got: %v", err)
+	}
+
+	// Explicit always wins: implicit colliding with an explicit name suffixes.
+	jf := mk("f", "web", false)
+	if err := reg.Add(jf); err != nil {
+		t.Fatalf("add implicit colliding with explicit: %v", err)
+	}
+	if jf.Name != "web-2" {
+		t.Errorf("implicit colliding with explicit should suffix, got %q", jf.Name)
 	}
 }
