@@ -367,7 +367,18 @@ func TestPauseResumeRoundTrip(t *testing.T) {
 	if got.PID != pid {
 		t.Errorf("PID changed across pause: %d vs %d", got.PID, pid)
 	}
-	if !procIsStopped(t, pid) {
+	// SIGSTOP delivery is asynchronous: poll briefly instead of a single
+	// read so a loaded runner can't flake on the transition (seen on
+	// macos-latest under -race).
+	stopped := false
+	for i := 0; i < 40; i++ {
+		if procIsStopped(t, pid) {
+			stopped = true
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !stopped {
 		t.Errorf("pid %d should be in T (stopped) state after pause", pid)
 	}
 
