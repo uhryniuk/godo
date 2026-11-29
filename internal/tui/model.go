@@ -52,6 +52,12 @@ type Model struct {
 	// replayLines caps history fetched by the log viewer (#21).
 	replayLines int
 
+	// attachSteal hands the session over when the TUI attaches (#20).
+	attachSteal bool
+
+	// attached maps hash -> live attach-client count from the last List.
+	attached map[string]int
+
 	// pendingDelete holds the hash of a job awaiting y/N confirmation
 	// for removal. Empty when no prompt is active. The status bar
 	// renders the prompt; the next keypress resolves it.
@@ -60,10 +66,10 @@ type Model struct {
 
 // New constructs the model. replayLines caps the history the in-TUI log
 // viewer fetches for non-running jobs (attach_replay_lines; 0 =
-// unlimited). It does NOT do any I/O — that happens in Init / Update via
-// tea.Cmds.
-func New(client *proto.Client, replayLines int) Model {
-	return Model{client: client, replayLines: replayLines}
+// unlimited); attachSteal makes TUI attach hand off the session (#20).
+// It does NOT do any I/O — that happens in Init / Update via tea.Cmds.
+func New(client *proto.Client, replayLines int, attachSteal bool) Model {
+	return Model{client: client, replayLines: replayLines, attachSteal: attachSteal}
 }
 
 // Init kicks off the first list fetch and the recurring tick.
@@ -80,8 +86,9 @@ func tickCmd() tea.Cmd {
 
 // jobsLoadedMsg is the result of a List RPC.
 type jobsLoadedMsg struct {
-	jobs []job.Job
-	err  error
+	jobs     []job.Job
+	attached map[string]int
+	err      error
 }
 
 // fetchJobs returns a tea.Cmd that calls the daemon's List RPC.
@@ -94,7 +101,7 @@ func (m Model) fetchJobs() tea.Cmd {
 		if err != nil {
 			return jobsLoadedMsg{err: err}
 		}
-		return jobsLoadedMsg{jobs: resp.Jobs}
+		return jobsLoadedMsg{jobs: resp.Jobs, attached: resp.Attached}
 	}
 }
 
@@ -138,6 +145,7 @@ type attachExitedMsg struct {
 type attachExec struct {
 	client *proto.Client
 	target string
+	steal  bool
 
 	stdin  io.Reader
 	stdout io.Writer
@@ -158,7 +166,7 @@ func (e *attachExec) Run() error {
 	}
 	replayCancel()
 
-	stream, err := e.client.Attach(context.Background(), e.target)
+	stream, err := e.client.Attach(context.Background(), e.target, e.steal)
 	if err != nil {
 		fmt.Fprintln(e.stderr, "attach:", err)
 		return err
@@ -203,6 +211,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.loadErr = nil
 		m.jobs = msg.jobs
+		m.attached = msg.attached
 		// Clamp selection if the list shrank.
 		if m.selected >= len(m.jobs) {
 			m.selected = len(m.jobs) - 1
@@ -596,7 +605,12 @@ func (m Model) viewDashboard() string {
 		b.WriteString("  (no jobs)\n")
 	}
 	for i, j := range m.jobs {
-		b.WriteString(renderRow(j, now, i == m.selected))
+		row := renderRow(j, now, i == m.selected)
+		if m.attached[j.Hash] > 0 {
+			// ATT marker: someone is attached (#20).
+			row += "  ⏺"
+		}
+		b.WriteString(row)
 		b.WriteString("\n")
 	}
 

@@ -622,9 +622,14 @@ func (d *Daemon) handleLogsFollow(req proto.Request, conn net.Conn) {
 // closes its subscriber channel) or the client disconnects (frame read
 // fails). Both paths cleanly tear down the input source and subscription.
 func (d *Daemon) handleAttach(req proto.Request, conn net.Conn) {
-	j, errResp := d.resolveTarget(req)
-	if errResp != nil {
-		_ = proto.WriteFrame(conn, *errResp)
+	var body proto.AttachRequest
+	if err := json.Unmarshal(req.Body, &body); err != nil {
+		_ = proto.WriteFrame(conn, errf("decode attach: %v", err))
+		return
+	}
+	j, err := d.registry.Resolve(body.Target)
+	if err != nil {
+		_ = proto.WriteFrame(conn, errf("%s: %v", body.Target, err))
 		return
 	}
 
@@ -635,9 +640,21 @@ func (d *Daemon) handleAttach(req proto.Request, conn net.Conn) {
 		return
 	}
 
+	// Steal: close every existing attach client cleanly (EOF frame, then
+	// conn close — their proxy restores the terminal via its EOF path).
+	// A handoff, not a kill: the job keeps running (#20).
+	if body.Steal {
+		for _, old := range d.runner.StealAttachClients(j.Hash) {
+			_ = proto.WriteFrame(old, proto.DataFrame{EOF: true})
+			_ = old.Close()
+		}
+	}
+
 	if err := proto.WriteFrame(conn, proto.Response{OK: true}); err != nil {
 		return
 	}
+	d.runner.RegisterAttachClient(j.Hash, conn)
+	defer d.runner.UnregisterAttachClient(j.Hash, conn)
 
 	sub := mux.Subscribe()
 	src := merger.AddSource()
@@ -865,8 +882,9 @@ func (d *Daemon) handleRun(req proto.Request) proto.Response {
 
 func (d *Daemon) handleList() proto.Response {
 	return ok(proto.ListResponse{
-		Jobs:    d.registry.Snapshot(),
-		Dropped: d.runner.DroppedTotals(),
+		Jobs:     d.registry.Snapshot(),
+		Dropped:  d.runner.DroppedTotals(),
+		Attached: d.runner.AttachCounts(),
 	})
 }
 
