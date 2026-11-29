@@ -1,7 +1,7 @@
 BINARY_NAME=godo
 CMD_DIR=.
 
-.PHONY: build run test clean
+.PHONY: build run test lint actionlint clean
 
 build:
 	go build -o $(BINARY_NAME) ./$(CMD_DIR)
@@ -9,8 +9,7 @@ build:
 godo: build
 	./$(BINARY_NAME)
 
-lint:
-	golangci-lint run
+act: did not match	golangci-lint run
 
 test:
 	go test ./...
@@ -18,3 +17,6 @@ test:
 clean:
 	rm -f $(BINARY_NAME)
 
+
+actionlint:
+	go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12

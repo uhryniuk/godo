@@ -63,3 +63,6 @@ jobs:
         with:
           version: v2.15
           args: --timeout 5m
+
+      - name: actionlint
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
