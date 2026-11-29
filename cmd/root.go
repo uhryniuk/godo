@@ -127,9 +127,10 @@ Pass --name (or -n) before the command to label the job; afterwards
 		}
 
 		req := proto.RunRequest{
-			Command: absCmd,
-			Args:    args[1:],
-			Name:    name,
+			Command:     absCmd,
+			Args:        args[1:],
+			Name:        name,
+			EnvSnapshot: buildEnvSnapshot(),
 		}
 		client := proto.NewClient(sock)
 		resp, err := client.Run(ctx, req)
@@ -149,6 +150,39 @@ Pass --name (or -n) before the command to label the job; afterwards
 // FIRST token is considered, so 'godo sh -c "echo --name x"' still
 // passes --name through to the child untouched. Returns the parsed
 // name (or "") and the remaining args.
+// buildEnvSnapshot copies the current shell environment for the child
+// (#8): scrubbed of shell function exports and oversized entries, capped
+// in total size. A nil return means "use the daemon env" (opt-outs).
+func buildEnvSnapshot() map[string]string {
+	cfg := config.InitConfig()
+	if cfg.CopyEnv != nil && !*cfg.CopyEnv {
+		return nil
+	}
+	const (
+		maxVar  = 64 << 10  // per-variable cap
+		maxVars = 256 << 10 // total cap
+	)
+	out := make(map[string]string)
+	total := 0
+	for _, kv := range os.Environ() {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" || strings.HasPrefix(k, "BASH_FUNC_") {
+			continue
+		}
+		if len(v) > maxVar {
+			fmt.Fprintf(os.Stderr, "godo: dropping oversized env var %s (%d bytes) from job snapshot\n", k, len(v))
+			continue
+		}
+		if total+len(k)+len(v) > maxVars {
+			fmt.Fprintln(os.Stderr, "godo: environment snapshot truncated at 256KiB")
+			break
+		}
+		out[k] = v
+		total += len(k) + len(v)
+	}
+	return out
+}
+
 func consumeLeadingName(args []string) (string, []string, error) {
 	if len(args) == 0 {
 		return "", args, nil

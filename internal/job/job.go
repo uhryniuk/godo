@@ -127,6 +127,11 @@ type Job struct {
 	WorkingDir string            `json:"working_dir,omitempty"`
 	Env        map[string]string `json:"env,omitempty"`
 
+	// EnvSnapshot is the environment recorded when the job was added (#8):
+	// the launching shell's env for ad-hoc jobs, daemon env + spec overlay
+	// for services. Restart reuses the recorded env (deterministic).
+	EnvSnapshot map[string]string `json:"env_snapshot,omitempty"`
+
 	Nice    int           `json:"nice,omitempty"`
 	IOnice  string        `json:"ionice,omitempty"`
 	Restart RestartPolicy `json:"restart,omitempty"`
@@ -190,6 +195,10 @@ func WithState(s State) Option         { return func(j *Job) { j.State = s } }
 func WithWorkingDir(dir string) Option { return func(j *Job) { j.WorkingDir = dir } }
 func WithEnv(env map[string]string) Option {
 	return func(j *Job) { j.Env = env }
+}
+
+func WithEnvSnapshot(env map[string]string) Option {
+	return func(j *Job) { j.EnvSnapshot = env }
 }
 func WithNice(n int) Option              { return func(j *Job) { j.Nice = n } }
 func WithIOnice(s string) Option         { return func(j *Job) { j.IOnice = s } }

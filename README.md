@@ -59,6 +59,10 @@ godo rm d2a91e0c             # only when stopped; deletes the log dir
                               # (--force stops a running/paused job first)
                               # (--force stops a running/paused job first)
 
+# Environment: jobs capture YOUR shell's environment at launch (sudo -E
+# style) — not the daemon's stale env. Opt out with `--env-daemon` or
+# `copy_env = false` in config.toml; `--env K=V` layers on top.
+
 # godo does NOT shell-tokenize: don't quote the whole command.
 #   bad:  godo "python3 -m http.server"   ← passed as one filename, exec fails
 #   good: godo python3 -m http.server     ← shell tokenizes, godo passes through
@@ -211,6 +215,17 @@ schedule = "0 3 * * *"          # 3am every day
 ```
 
 `@every 30s`, `@hourly`, and `@daily` work too.
+
+## Environment model
+
+Ad-hoc jobs capture the **launching shell's environment** at `godo run`
+time (like `sudo -E` / pueue) — so `export API_KEY=… && godo python job.py`
+just works, even if the daemon was spawned days ago from another shell.
+`--env K=V` layers on top; `--env-daemon` (or `copy_env = false` in
+config.toml) restores the legacy daemon-environment behavior. The recorded
+environment is stored with the job, so restarts are deterministic — edit a
+service file and `godo restart` to refresh a service's env. Shell function
+exports and >64 KiB variables are scrubbed; the snapshot caps at 256 KiB.
 
 ## Restart backoff
 
