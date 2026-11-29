@@ -69,6 +69,12 @@ var daemonRunCmd = &cobra.Command{
 
 func init() {
 	daemonCmdGroup.AddCommand(daemonStatusCmd, daemonShutdownCmd, daemonUpgradeCmd, daemonRunCmd)
+	// The upgrade flags live on package vars shared with the deprecated
+	// top-level alias (which registers the same flags for its own flag
+	// set) — both spellings must accept them (#54 follow-up: the noun
+	// command lost them in the refactor, making --yes/--force unknown).
+	daemonUpgradeCmd.Flags().BoolVar(&upgradeYes, "yes", false, "skip the interactive confirmation")
+	daemonUpgradeCmd.Flags().BoolVar(&upgradeForce, "force", false, "shut down even if CLI and daemon report the same build")
 }
 
 func formatUptime(secs int64) string {
