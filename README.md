@@ -292,6 +292,21 @@ executes. `godo list` shows live jobs plus the 20 newest finished ones —
 `godo list -a` shows everything, and `-o json` is always complete for
 scripting.
 
+## Agent + human workflow
+
+godo is built for the pair: **an agent starts and drives background work;
+a human attaches interactively whenever they want.** The whole loop is
+documented in [docs/AGENT_WORKFLOW.md](docs/AGENT_WORKFLOW.md) and verified
+end-to-end by `docs/verify_agent_workflow.sh`:
+
+```sh
+# agent (no TTY needed)                    # human (TTY)
+godo run --name srv ./server.sh            godo attach srv
+godo wait srv --until "Listening"          godo send srv "answer"   # agent
+godo send srv "y"                          godo monit                # ⏺ = attached
+godo wait srv --timeout 5m
+```
+
 ## Roadmap
 
 v1 is feature-complete. Things on deck for **v2**, scoped after a dogfooding window:
