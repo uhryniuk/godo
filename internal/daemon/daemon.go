@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/uhryniuk/godo/internal/config"
 	"github.com/uhryniuk/godo/internal/proto"
@@ -38,6 +39,8 @@ type Daemon struct {
 	// when zero (defaultRestartMax / defaultBackoffResetSecs).
 	restartMax       int
 	backoffResetSecs int
+
+	startedAt time.Time
 
 	// Retention knobs (#7), set via SetRetention.
 	retention config.RetentionConfig
@@ -78,6 +81,7 @@ func (d *Daemon) Save() error {
 // Run starts the daemon. It blocks until ctx is cancelled or SIGTERM/SIGINT
 // is received. The Unix socket file is removed on exit.
 func (d *Daemon) Run(ctx context.Context) error {
+	d.startedAt = time.Now()
 	if err := LoadRegistry(d.stateDir, d.registry); err != nil {
 		slog.Warn("load registry on boot", "err", err)
 	}

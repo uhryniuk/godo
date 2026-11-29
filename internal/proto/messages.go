@@ -54,6 +54,9 @@ type PingResponse struct {
 	Version      string `json:"version"`
 	BuildVersion string `json:"build_version,omitempty"`
 	PID          int    `json:"pid"`
+	// UptimeSecs is how long the daemon has been running (0 from older
+	// daemons, #13 PR C).
+	UptimeSecs int64 `json:"uptime_secs,omitempty"`
 }
 
 // RunRequest is the body of an OpRun.
