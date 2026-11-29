@@ -104,10 +104,15 @@ func TestRestartExhaustionAndManualClear(t *testing.T) {
 		}
 	}()
 
+	stopFile := filepath.Join(t.TempDir(), "behave-sleep")
 	c := proto.NewClient(d.socketPath)
+	// The job exits 1 UNTIL the stopfile exists, then sleeps — so the
+	// manual-restart phase can observe a stably-Running job (with plain
+	// `exit 1` the respawn can re-fail before the List; raced on both
+	// ubuntu and macos runners).
 	if _, err := c.Run(ctx, proto.RunRequest{
 		Command: "/bin/sh",
-		Args:    []string{"-c", "exit 1"},
+		Args:    []string{"-c", "if [ -f " + stopFile + " ]; then sleep 30; else exit 1; fi"},
 		Restart: "on-failure",
 		Name:    "doomed",
 	}); err != nil {
@@ -147,10 +152,12 @@ func TestRestartExhaustionAndManualClear(t *testing.T) {
 		}
 	}
 
-	// Manual restart clears the budget. The restarted command runs long
-	// enough to observe it Running stably — with `exit 1` the respawn
-	// could fail again before the List, making FailStreak==0 unobservable
-	// (raced on slower macos runners).
+	// Manual restart clears the budget. Switch the job's behavior to
+	// sleeping first so the restarted instance stays Running stably and
+	// the cleared-streak assertion is deterministic.
+	if err := os.WriteFile(stopFile, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := c.Restart(ctx, "doomed"); err != nil {
 		t.Fatalf("manual restart: %v", err)
 	}
