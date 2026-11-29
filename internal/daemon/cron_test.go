@@ -151,3 +151,58 @@ sawOne:
 		t.Errorf("cron kept firing after reload-removal: %d -> %d", beforeCount, afterCount)
 	}
 }
+
+// TestCronOverlapFalseSuppressesWhenPaused ensures a paused prior run also
+// suppresses new ticks (#12 item 3). A SIGSTOP'd instance still holds its
+// resources; firing more instances while it is frozen would fan out.
+func TestCronOverlapFalseSuppressesWhenPaused(t *testing.T) {
+	body := `
+name = "slowp"
+command = "/bin/sh"
+args = ["-c", "sleep 5"]
+
+[cron]
+schedule = "@every 200ms"
+`
+	sock, _, stop := startDaemonWithServiceDir(t,
+		map[string]string{"slowp.toml": body})
+	defer stop()
+
+	c := proto.NewClient(sock)
+	ctx := context.Background()
+
+	// Wait for the first cron instance to appear, then pause it.
+	var first string
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		list, _ := c.List(ctx)
+		for _, j := range list.Jobs {
+			if strings.HasPrefix(j.Name, "slowp@") && j.State == job.Running {
+				first = j.Name
+			}
+		}
+		if first != "" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if first == "" {
+		t.Fatal("first cron instance never appeared")
+	}
+	if _, err := c.Pause(ctx, first); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+
+	// While paused, no further ticks may spawn.
+	time.Sleep(700 * time.Millisecond)
+	list, _ := c.List(ctx)
+	spawned := 0
+	for _, j := range list.Jobs {
+		if strings.HasPrefix(j.Name, "slowp@") {
+			spawned++
+		}
+	}
+	if spawned != 1 {
+		t.Errorf("paused prior run must suppress ticks; want 1 instance, got %d", spawned)
+	}
+}

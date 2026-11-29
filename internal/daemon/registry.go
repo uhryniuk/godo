@@ -11,15 +11,15 @@ import (
 )
 
 // ErrNotFound is returned when no job matches a target string.
-var ErrNotFound = errors.New("registry: no such job")
+var ErrNotFound = errors.New("no such job")
 
 // ErrAmbiguous is returned when a target string matches more than one job
 // (e.g., a hash prefix that collides).
-var ErrAmbiguous = errors.New("registry: target matches multiple jobs")
+var ErrAmbiguous = errors.New("target matches multiple jobs")
 
 // ErrNameTaken is returned by Add when a job with the same Name already
 // exists. Names are unique within a registry.
-var ErrNameTaken = errors.New("registry: name already in use")
+var ErrNameTaken = errors.New("name already in use")
 
 // Registry is the in-memory map of all jobs the daemon knows about. Safe
 // for concurrent use.

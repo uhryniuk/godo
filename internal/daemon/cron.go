@@ -99,7 +99,7 @@ func (c *cronner) Unregister(path string) {
 func (d *Daemon) spawnCronJob(spec *service.Spec) {
 	if !spec.Cron.Overlap {
 		for _, snap := range d.registry.Snapshot() {
-			if snap.ServiceFile == spec.Path && snap.State == job.Running {
+			if snap.ServiceFile == spec.Path && (snap.State == job.Running || snap.State == job.Paused) {
 				slog.Info("cron skipped: previous run still running",
 					"service", spec.Name)
 				return

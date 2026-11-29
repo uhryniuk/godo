@@ -51,7 +51,7 @@ func EnsureRunning(ctx context.Context, socketPath string, spawn SpawnFn) error 
 	}
 
 	lockPath := socketPath + ".lock"
-	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
 		return fmt.Errorf("create lock dir: %w", err)
 	}
 	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)

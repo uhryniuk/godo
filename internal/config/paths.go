@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 
 	"github.com/BurntSushi/toml"
-
-	"github.com/uhryniuk/godo/internal/utils"
 )
 
 const (
@@ -28,15 +26,18 @@ type CliConfig struct {
 }
 
 // InitConfig is an idempotent scaffolding function: it ensures every
-// directory under ~/.godo exists, touches the config file, and parses
-// any user values from it.
+// directory under ~/.godo exists (mode 0700 — the state dir holds job logs
+// and a control socket; tightened from 0755 per #12), touches the config
+// file, and parses any user values from it.
 func InitConfig() *CliConfig {
 
-	// Ensure all config paths exist
+	// Ensure all config paths exist. Existing installs installed at 0755 are
+	// tightened to 0700 best-effort (best-effort; later fs ops surface real
+	// failures).
 	dirs := []string{GetConfigPath(), GetJobDir(), GetServiceDir(), GetStateDir()}
 	for _, dir := range dirs {
-		if !utils.FileExists(dir) {
-			os.MkdirAll(dir, 0755) //nolint:errcheck // best-effort; later fs ops surface real failures
+		if err := os.MkdirAll(dir, 0o700); err == nil {
+			_ = os.Chmod(dir, 0o700) //nolint:errcheck // tighten pre-0700 installs; ignore refusals
 		}
 	}
 
