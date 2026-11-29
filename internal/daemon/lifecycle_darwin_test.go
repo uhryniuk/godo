@@ -19,3 +19,13 @@ func procIsStopped(t *testing.T, pid int) bool {
 	state := strings.TrimSpace(string(out))
 	return len(state) > 0 && state[0] == 'T'
 }
+
+// procState returns the first character of `ps -o state=` ("" on error).
+func procState(t *testing.T, pid int) string {
+	t.Helper()
+	out, err := exec.Command("ps", "-o", "state=", "-p", itoa(pid)).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
