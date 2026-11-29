@@ -32,3 +32,5 @@ godo.jsonl
 TODO.md
 RESUME.md
 V2_ROADMAP.md
+.DS_Store
+internal/.DS_Store
