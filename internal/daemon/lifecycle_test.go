@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -350,49 +349,72 @@ func TestPauseResumeRoundTrip(t *testing.T) {
 	c := proto.NewClient(sock)
 	ctx := context.Background()
 
+	// The child emits a line every 50ms. Paused = SIGSTOP'd = output stops;
+	// resumed = output resumes. Assertions are behavioral: ps-state reads
+	// proved unreliable on GH macOS runners (state stayed R after SIGSTOP
+	// was delivered — 3 CI failures), while output quiescence is the
+	// contract users actually care about and works everywhere.
 	resp, err := c.Run(ctx, proto.RunRequest{
 		Command: "/bin/sh",
-		Args:    []string{"-c", "while :; do :; done"}, // CPU-busy so /proc state is stable
+		Args:    []string{"-c", `while :; do echo tick; sleep 0.05; done`},
 	})
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	defer func() { _, _ = c.Stop(ctx, resp.Job.Hash) }()
-	pid := resp.Job.PID
+
+	logLen := func() int {
+		logs, err := c.Logs(ctx, resp.Job.Hash)
+		if err != nil {
+			return -1
+		}
+		return len(logs.Output)
+	}
+
+	// Wait for output to be flowing.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && logLen() < 100 {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if logLen() < 100 {
+		t.Fatalf("child produced no output; nothing to pause")
+	}
 
 	if _, err := c.Pause(ctx, resp.Job.Hash); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
 	got := waitForJobState(t, c, resp.Job.Hash, job.Paused, 2*time.Second)
-	if got.PID != pid {
-		t.Errorf("PID changed across pause: %d vs %d", got.PID, pid)
+	if got.PID != resp.Job.PID {
+		t.Errorf("PID changed across pause: %d vs %d", got.PID, resp.Job.PID)
 	}
-	// SIGSTOP delivery is asynchronous: poll instead of a single read so a
-	// loaded CI runner can't flake on the transition (failed 3x on
-	// macos-latest under -race). Distinct states are recorded so a failure
-	// is self-diagnosing.
-	stopped := false
-	seenStates := map[string]bool{}
-	for i := 0; i < 80; i++ {
-		if procIsStopped(t, pid) {
-			stopped = true
-			break
-		}
-		if st := procState(t, pid); st != "" {
-			seenStates[st] = true
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !stopped {
-		t.Errorf("pid %d never reached T (stopped) after 4s; states seen: %v", pid, seenStates)
+
+	// Output must quiesce: sample after a quiet window; allow the tail of
+	// one already-buffered line to land, then require stillness.
+	time.Sleep(300 * time.Millisecond)
+	frozenAt := logLen()
+	time.Sleep(700 * time.Millisecond)
+	if n := logLen(); n != frozenAt {
+		t.Errorf("paused job kept producing output: %d -> %d bytes", frozenAt, n)
 	}
 
 	if _, err := c.Resume(ctx, resp.Job.Hash); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
 	waitForJobState(t, c, resp.Job.Hash, job.Running, 2*time.Second)
-	if procIsStopped(t, pid) {
-		t.Errorf("pid %d should not be stopped after resume", pid)
+
+	// Output must resume.
+	resumedAt := logLen()
+	resumed := false
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if logLen() > resumedAt {
+			resumed = true
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !resumed {
+		t.Error("resumed job never produced output again")
 	}
 }
 
@@ -422,8 +444,6 @@ func TestStopWorksOnPaused(t *testing.T) {
 	}
 	waitForJobState(t, c, resp.Job.Hash, job.Cancelled, 3*time.Second)
 }
-
-func itoa(n int) string { return fmt.Sprintf("%d", n) }
 
 func TestLogsReturnsCombinedOutput(t *testing.T) {
 	sock, stop := startDaemon(t)
