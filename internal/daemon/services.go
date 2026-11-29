@@ -46,6 +46,12 @@ func (s *services) remove(path string) {
 	delete(s.specs, path)
 }
 
+func (s *services) findByPath(path string) *service.Spec {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.specs[path]
+}
+
 func (s *services) findByName(name string) *service.Spec {
 	s.mu.Lock()
 	defer s.mu.Unlock()
