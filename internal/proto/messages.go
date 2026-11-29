@@ -27,6 +27,7 @@ const (
 	OpListServices   Op = "ListServices"
 	OpStartService   Op = "StartService"
 	OpShutdown       Op = "Shutdown"
+	OpPrune          Op = "Prune" // retention sweep; default dry-run (#7)
 )
 
 // Request is the envelope for every CLI->daemon RPC.
@@ -93,6 +94,22 @@ type TargetRequest struct {
 type LogsStreamRequest struct {
 	Target    string `json:"target"`
 	TailLines int    `json:"tail_lines,omitempty"`
+}
+
+// PruneRequest runs the retention + orphan sweep. Apply=false (default)
+// is a dry run: it reports what would go without touching anything (#7).
+type PruneRequest struct {
+	Apply bool `json:"apply,omitempty"`
+}
+
+// PruneResponse reports sweep results. Jobs includes cron-fired entries;
+// CronJobs is the subset of Jobs matching cron rules.
+type PruneResponse struct {
+	DryRun     bool     `json:"dry_run"`
+	OrphanDirs int      `json:"orphan_dirs"`
+	Jobs       int      `json:"jobs"`
+	CronJobs   int      `json:"cron_jobs"`
+	Samples    []string `json:"samples,omitempty"` // up to 20 names/hashes
 }
 
 // RemoveRequest removes a job from the registry and deletes its log dir.

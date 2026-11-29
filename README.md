@@ -232,6 +232,21 @@ attach_replay_lines = 1000  # history replayed on attach / TUI log viewer (0 = u
 
 `godo list -o json` exposes `fail_streak` and `restarts_exhausted`.
 
+## Retention & pruning
+
+Every cron fire creates a new registry entry, and finished jobs accumulate —
+without limits, `godo list` drowns and `registry.json` grows forever. The
+`[retention]` config above bounds it: cron-fired history is capped by default
+(keep 500, drop after 14 days); ad-hoc jobs are only swept if you set
+`max_jobs` / `max_age_days`. Running, paused, and pending jobs are never
+touched. A boot-time orphan sweep also deletes hash-named log dirs whose
+registry entry is gone.
+
+`godo prune` reports what would go (dry run by default); `godo prune --apply`
+executes. `godo list` shows live jobs plus the 20 newest finished ones —
+`godo list -a` shows everything, and `-o json` is always complete for
+scripting.
+
 ## Roadmap
 
 v1 is feature-complete. Things on deck for **v2**, scoped after a dogfooding window:

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/uhryniuk/godo/internal/config"
 	"github.com/uhryniuk/godo/internal/proto"
 )
 
@@ -37,6 +38,9 @@ type Daemon struct {
 	// when zero (defaultRestartMax / defaultBackoffResetSecs).
 	restartMax       int
 	backoffResetSecs int
+
+	// Retention knobs (#7), set via SetRetention.
+	retention config.RetentionConfig
 
 	listener   net.Listener
 	wg         sync.WaitGroup
@@ -77,6 +81,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err := LoadRegistry(d.stateDir, d.registry); err != nil {
 		slog.Warn("load registry on boot", "err", err)
 	}
+	// Housekeeping before anything spawns (#7): orphan log dirs from a
+	// lost registry go first (always safe), then configured retention.
+	if n := d.sweepOrphanDirs(false); n > 0 {
+		slog.Info("boot: removed orphaned log dirs", "count", n)
+	}
+	d.sweepRetention(false)
 	d.reconcileBootedJobs()
 	d.applyServicesOnBoot()
 	d.cron.Start()

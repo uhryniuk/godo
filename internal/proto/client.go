@@ -417,6 +417,17 @@ func (c *Client) LogsFollow(ctx context.Context, target string, fn func(chunk []
 	}
 }
 
+// Prune runs the retention + orphan sweep. apply=false is a dry run that
+// reports what would go without deleting anything (#7).
+func (c *Client) Prune(ctx context.Context, apply bool) (*PruneResponse, error) {
+	body, _ := json.Marshal(PruneRequest{Apply: apply})
+	var out PruneResponse
+	if err := c.callTyped(ctx, Request{Op: OpPrune, Body: body}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // callTyped is a helper that performs Call, checks OK, and unmarshals
 // resp.Body into out.
 func (c *Client) callTyped(ctx context.Context, req Request, out any) error {

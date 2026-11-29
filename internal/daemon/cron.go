@@ -118,4 +118,6 @@ func (d *Daemon) spawnCronJob(spec *service.Spec) {
 		d.registry.Remove(j.Hash)
 		slog.Warn("cron start failed", "service", spec.Name, "err", err)
 	}
+	// Each fire is a new registry entry; keep history bounded (#7).
+	d.sweepRetention(false)
 }

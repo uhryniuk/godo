@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/uhryniuk/godo/internal/buildinfo"
+	"github.com/uhryniuk/godo/internal/config"
 	"github.com/uhryniuk/godo/internal/job"
 	"github.com/uhryniuk/godo/internal/proto"
 	"github.com/uhryniuk/godo/internal/service"
@@ -51,11 +52,49 @@ func (d *Daemon) dispatch(req proto.Request) proto.Response {
 		return d.handleListServices()
 	case proto.OpStartService:
 		return d.handleStartService(req)
+	case proto.OpPrune:
+		return d.handlePrune(req)
 	case proto.OpShutdown:
 		return d.handleShutdown()
 	default:
 		return errf("unknown op: %s", req.Op)
 	}
+}
+
+// handlePrune runs the retention + orphan sweeps. Default is a dry run:
+// it reports exactly what would be removed without touching anything
+// (#7). Apply executes for real.
+func (d *Daemon) handlePrune(req proto.Request) proto.Response {
+	var body proto.PruneRequest
+	if err := json.Unmarshal(req.Body, &body); err != nil {
+		return errf("decode PruneRequest: %v", err)
+	}
+	dryRun := !body.Apply
+
+	orphans := d.sweepOrphanDirs(dryRun)
+	removed := d.sweepRetention(dryRun)
+
+	resp := proto.PruneResponse{
+		DryRun:     dryRun,
+		OrphanDirs: orphans,
+		Jobs:       len(removed),
+	}
+	for _, j := range removed {
+		if j.CronSchedule != "" {
+			resp.CronJobs++
+		}
+	}
+	if len(removed) > 20 {
+		removed = removed[:20]
+	}
+	for _, j := range removed {
+		if j.Name != "" {
+			resp.Samples = append(resp.Samples, j.Name)
+		} else {
+			resp.Samples = append(resp.Samples, j.ShortID())
+		}
+	}
+	return ok(resp)
 }
 
 func (d *Daemon) handleShutdown() proto.Response {
@@ -640,6 +679,12 @@ const (
 	defaultRestartMax       = 20
 	defaultBackoffResetSecs = 60
 )
+
+// SetRetention installs registry/log-dir housekeeping knobs (from
+// config.toml [retention]). Call before Run (#7).
+func (d *Daemon) SetRetention(rc config.RetentionConfig) {
+	d.retention = rc
+}
 
 // SetBackoffPolicy installs restart backoff knobs (from config.toml
 // restart_max / backoff_reset_secs). Call before Run.

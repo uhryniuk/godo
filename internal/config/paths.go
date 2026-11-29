@@ -33,6 +33,9 @@ type CliConfig struct {
 	// TUI log viewer (#21). Absent = 1000; explicit 0 = unlimited
 	// (pointer so "absent" and "0" stay distinguishable).
 	AttachReplayLines *int `toml:"attach_replay_lines"`
+
+	// Retention governs registry/log-dir housekeeping (#7).
+	Retention RetentionConfig `toml:"retention"`
 }
 
 // ResolveAttachReplayLines applies the default (1000) when the key is
