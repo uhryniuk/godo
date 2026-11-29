@@ -161,7 +161,7 @@ Targets accept either an exact name or a hash prefix.
 | `godo attach <id\|name>`         | Take over the job's PTY. Default detach: Ctrl+X then d ($GODO_DETACH overrides). |
 | `godo load <file.toml>`          | Import a service file into `~/.godo/services/` and register it.        |
 | `godo reload`                    | Rescan `~/.godo/services/`; new files autostart, removed files stop.   |
-| `godo start <name>`              | Start a registered service by name. Errors if already running — use `godo restart` to force. |
+| `godo start <name>`              | Universal start: launches a registered service, or **re-runs a finished job** with its recorded spec (same hash, fresh run). Running/paused targets are refused — use `godo restart`. All job verbs (`stop`, `restart`, `logs`, `attach`, `send`, …) also accept service names. |
 | `godo template <name>`           | Scaffold `~/.godo/services/<name>.toml` and open it in `$EDITOR`. `--force` overwrites; `--no-edit` skips the editor. |
 | `godo services` (aliases: `svc`, `svcs`, `service`) | List all installed service files as a table showing command, autostart, restart policy, cron schedule, and parse status. |
 | `godo wait <targets...>`           | Block until jobs reach a terminal state. Exit 0 success / 1 failure / 124 timeout. `--any` returns on the first; `--until "pattern"` returns the moment the log matches (readiness check); `--timeout` accepts bare seconds. |

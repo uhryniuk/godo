@@ -209,32 +209,132 @@ func (d *Daemon) handleListServices() proto.Response {
 	return ok(proto.ListServicesResponse{Services: infos})
 }
 
+// handleStart is universal (#13 PR A): `godo start <target>` starts a
+// service by name, or re-runs a terminal job with its recorded spec —
+// the "reusable alias" workflow, no service file required. Running or
+// paused targets are refused with a hint; a pending scheduled start is
+// refused with a cancel hint.
 func (d *Daemon) handleStartService(req proto.Request) proto.Response {
 	var body proto.StartServiceRequest
 	if err := json.Unmarshal(req.Body, &body); err != nil {
 		return errf("decode: %v", err)
 	}
-	spec := d.svc.findByName(body.Name)
-	if spec == nil {
-		return errf("no service named %q; see 'godo services'", body.Name)
+	if body.Name == "" {
+		return errf("target is required")
 	}
-	// Guard: already running or paused.
-	if hash, ok := d.findServiceJobHash(spec.Path); ok {
-		if j, err := d.registry.GetCopy(hash); err == nil {
+
+	j, err := d.resolveTargetUnified(body.Name)
+	if err != nil {
+		return errf("%s: %v", body.Name, err)
+	}
+
+	// Service path: the resolved job belongs to a service file.
+	if j.ServiceFile != "" {
+		if spec := d.svc.findByPath(j.ServiceFile); spec != nil {
 			if j.State == job.Running || j.State == job.Paused {
-				return errf("service %q is already running (job %s); use 'godo restart' to restart it", body.Name, j.ShortID())
+				return errf("service %q is already running (job %s); use 'godo restart' to restart it", spec.Name, j.ShortID())
+			}
+			if err := d.startServiceJob(spec); err != nil {
+				return errf("start: %v", err)
+			}
+			hash, found := d.findServiceJobHash(spec.Path)
+			if !found {
+				return errf("internal: job not found after start")
+			}
+			snap, _ := d.registry.GetCopy(hash)
+			return ok(proto.StartServiceResponse{Job: snap})
+		}
+		// Service file gone (reload removed it): fall through and treat
+		// the entry as a plain terminal job.
+	}
+
+	switch j.State {
+	case job.Running, job.Paused:
+		return errf("job %s is %s — use 'godo restart' to restart it", j.Name, j.State)
+	case job.Pending:
+		if !j.RunAfter.IsZero() {
+			return errf("job %s is scheduled for %s — 'godo stop %s' cancels the schedule",
+				j.Name, j.RunAfter.Local().Format("15:04:05"), j.Name)
+		}
+		return errf("job %s is pending — use 'godo restart' to force", j.Name)
+	}
+
+	// Terminal job: re-run with the recorded spec (same hash, fresh run).
+	if err := d.registry.Update(j.Hash, func(jj *job.Job) {
+		jj.State = job.Pending
+		jj.PID = 0
+		jj.ExitCode = 0
+		jj.ExitedAt = time.Time{}
+		jj.FailStreak = 0
+		jj.RestartsExhausted = false
+		jj.RunAfter = time.Time{}
+	}); err != nil {
+		return errf("reset: %v", err)
+	}
+	fresh, err := d.registry.GetCopy(j.Hash)
+	if err != nil {
+		return errf("get: %v", err)
+	}
+	if err := d.runner.Start(&fresh); err != nil {
+		return errf("start: %v", err)
+	}
+	snap, _ := d.registry.GetCopy(j.Hash)
+	return ok(proto.StartServiceResponse{Job: snap})
+}
+
+// resolveTargetUnified implements the #13 resolution precedence:
+// explicit job name (--name / cron) → service name → implicit job name
+// (command-line-derived) → hash prefix. A target matching BOTH an
+// explicit job name and a service name is an error (rename one). Service
+// matches resolve to the service's job entry, so every verb
+// (stop/restart/logs/…) works on services transparently.
+func (d *Daemon) resolveTargetUnified(target string) (*job.Job, error) {
+	if target == "" {
+		return nil, fmt.Errorf("target is required")
+	}
+
+	// 1. Explicit job name.
+	var explicit *job.Job
+	for _, j := range d.registry.Snapshot() {
+		j := j
+		if j.Name == target && j.Named {
+			explicit = &j
+			break
+		}
+	}
+	// 2. Service name (resolves to the service's job entry).
+	var serviceJob *job.Job
+	if spec := d.svc.findByName(target); spec != nil {
+		if hash, ok := d.findServiceJobHash(spec.Path); ok {
+			if j, err := d.registry.GetCopy(hash); err == nil {
+				serviceJob = &j
 			}
 		}
 	}
-	if err := d.startServiceJob(spec); err != nil {
-		return errf("start: %v", err)
+	if explicit != nil && serviceJob != nil {
+		if explicit.Hash == serviceJob.Hash {
+			// Same entry: the service's own job carries the service name.
+			return serviceJob, nil
+		}
+		return nil, fmt.Errorf("ambiguous: %q names both a job and a service; rename one", target)
 	}
-	hash, found := d.findServiceJobHash(spec.Path)
-	if !found {
-		return errf("internal: job not found after start")
+	if explicit != nil {
+		return explicit, nil
 	}
-	j, _ := d.registry.GetCopy(hash)
-	return ok(proto.StartServiceResponse{Job: j})
+	if serviceJob != nil {
+		return serviceJob, nil
+	}
+
+	// 3. Implicit job name.
+	for _, j := range d.registry.Snapshot() {
+		j := j
+		if j.Name == target {
+			return &j, nil
+		}
+	}
+
+	// 4. Hash prefix (registry.Resolve handles ambiguity).
+	return d.registry.Resolve(target)
 }
 
 func (d *Daemon) resolveTarget(req proto.Request) (*job.Job, *proto.Response) {
@@ -247,7 +347,7 @@ func (d *Daemon) resolveTarget(req proto.Request) (*job.Job, *proto.Response) {
 		r := errf("target is required")
 		return nil, &r
 	}
-	j, err := d.registry.Resolve(body.Target)
+	j, err := d.resolveTargetUnified(body.Target)
 	if err != nil {
 		r := errf("%s: %v", body.Target, err)
 		return nil, &r
