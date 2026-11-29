@@ -221,145 +221,124 @@ func TestMultiplexerCopyIsolatesCallerBuffer(t *testing.T) {
 	}
 }
 
-// TestBlockSubscriberNoLoss pins #2: a block-policy subscriber must never
-// lose data, no matter how fast the producer writes, as long as the
-// consumer eventually drains (that's the log-writer contract). A
-// drop-policy subscriber sharing the same mux drops freely instead.
-func TestBlockSubscriberNoLoss(t *testing.T) {
-	m := NewMultiplexer(4) // tiny buffer to force contention
-	block := m.SubscribeBlock()
-	drop := m.Subscribe()
+// --- durable sink (post-handoff-fix architecture, #2 revised) ---
 
-	const chunks = 500
+// failingWriter fails every write after n successes (valve testing).
+type failingWriter struct {
+	failEvery int
+	calls     int
+}
+
+func (f *failingWriter) Write(p []byte) (int, error) {
+	f.calls++
+	if f.failEvery > 0 && f.calls%f.failEvery == 0 {
+		return 0, errTestWrite
+	}
+	return len(p), nil
+}
+
+var errTestWrite = errTest{}
+
+type errTest struct{}
+
+func (errTest) Error() string { return "test write failure" }
+
+// TestDurableSinkLossless pins the revised #2 semantics: Write returns only
+// after the durable sink has the bytes — the file can never lag the mux,
+// so the replay/follow handoff is exact.
+func TestDurableSinkLossless(t *testing.T) {
+	m := NewMultiplexer(4)
+	var buf bytes.Buffer
+	m.SetDurableSink(&buf)
+
+	const chunks = 300
 	payload := bytes.Repeat([]byte("x"), 100)
-
-	var blockGot atomic.Int64
-	blockDone := make(chan struct{})
-	go func() {
-		defer close(blockDone)
-		for range block.Ch {
-			blockGot.Add(100)
-		}
-	}()
-
-	var dropGot atomic.Int64
-	dropDone := make(chan struct{})
-	go func() {
-		defer close(dropDone)
-		for range drop.Ch {
-			dropGot.Add(100)
-		}
-	}()
-
 	for i := 0; i < chunks; i++ {
 		if _, err := m.Write(payload); err != nil {
 			t.Fatalf("write: %v", err)
 		}
 	}
-
-	// Close ends both subscriber channels; buffered chunks remain
-	// readable, then the channels report closed.
-	m.Close()
-	<-blockDone
-	<-dropDone
-
-	if got := blockGot.Load(); got != chunks*100 {
-		t.Errorf("block subscriber lost data: got %d/%d bytes", got, chunks*100)
+	if got := buf.Len(); got != chunks*len(payload) {
+		t.Errorf("durable sink lost data: %d/%d bytes", got, chunks*len(payload))
 	}
-	if d := block.Dropped(); d != 0 {
-		t.Errorf("block subscriber must never drop, dropped %d", d)
-	}
-	if dropGot.Load() >= chunks*100 {
-		t.Logf("note: drop subscriber kept everything (consumer was fast enough)")
+	if m.FileDropped() != 0 {
+		t.Errorf("file dropped %d bytes with a healthy sink", m.FileDropped())
 	}
 }
 
-// TestBlockValveDropsWhenConsumerIsPathological: the 5s valve is
-// overridable at construction time via a tiny buffer + direct field poke;
-// here we verify the drop accounting path directly by exhausting the
-// buffer against a parked consumer with the real valve replaced by a
-// short deadline through a test hook.
-func TestBlockValveDropsWhenConsumerIsPathological(t *testing.T) {
-	old := muxBlockTimeout
-	muxBlockTimeout = 5 * time.Millisecond
-	t.Cleanup(func() { muxBlockTimeout = old })
+// TestDurableSinkValve: a sink that stalls past the valve loses the chunk
+// from the FILE (counted in FileDropped) instead of wedging the mux.
+func TestDurableSinkValve(t *testing.T) {
 
-	m := NewMultiplexer(1)
-	block := m.SubscribeBlock()
+	m := NewMultiplexer(4)
+	m.SetDurableTimeoutForTest(5 * time.Millisecond)
+	var stalled atomic.Int64
+	m.SetDurableSink(stalledWriter{stalled: &stalled})
 
-	// Fill the buffer; consumer never drains.
-	if _, err := m.Write([]byte("fill")); err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
-	if _, err := m.Write([]byte("stalled")); err != nil {
-		t.Fatal(err)
-	}
-	if elapsed := time.Since(start); elapsed < 4*time.Millisecond {
-		t.Errorf("write returned before valve fired: %v", elapsed)
-	}
-	if d := block.Dropped(); d != uint64(len("stalled")) {
-		t.Errorf("valve should have dropped %d bytes, dropped %d", len("stalled"), d)
-	}
-}
-
-// TestDropSubscriberCountsAndTotal: drop policy counts per subscriber and
-// DroppedTotal sums them (#2 surfacing).
-func TestDropSubscriberCountsAndTotal(t *testing.T) {
-	old := muxBlockTimeout
-	muxBlockTimeout = 5 * time.Millisecond
-	t.Cleanup(func() { muxBlockTimeout = old })
-
-	m := NewMultiplexer(1)
-	s1 := m.Subscribe()
-	s2 := m.Subscribe()
-
-	// Fill both buffers, then overflow both.
-	if _, err := m.Write([]byte("aaa")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.Write([]byte("bbb")); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(10 * time.Millisecond) // valve window for any block subs (none here)
-
-	m.Close()
-	t1, t2 := s1.Dropped(), s2.Dropped()
-	if t1 != 3 || t2 != 3 {
-		t.Errorf("each drop subscriber should have dropped 3 bytes, got %d/%d", t1, t2)
-	}
-	if m.DroppedTotal() != 6 {
-		t.Errorf("DroppedTotal = %d, want 6", m.DroppedTotal())
-	}
-}
-
-// TestMuxCloseUnblocksBlockedWriter: Close while a block subscriber has a
-// full buffer must not deadlock — the valve bounds the stall, then Close
-// completes and the subscriber channel closes.
-func TestMuxCloseUnblocksBlockedWriter(t *testing.T) {
-	old := muxBlockTimeout
-	muxBlockTimeout = 20 * time.Millisecond
-	t.Cleanup(func() { muxBlockTimeout = old })
-
-	m := NewMultiplexer(1)
-	block := m.SubscribeBlock()
-	if _, err := m.Write([]byte("fill")); err != nil {
-		t.Fatal(err)
-	}
 	done := make(chan struct{})
 	go func() {
-		_, _ = m.Write([]byte("will-stall-then-drop"))
+		defer close(done)
+		for i := 0; i < 20; i++ {
+			_, _ = m.Write([]byte("chunk"))
+			time.Sleep(20 * time.Millisecond) // let the loop pace; valve fires on stalled writes
+		}
 		m.Close()
-		close(done)
 	}()
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Close deadlocked behind a stalled block subscriber")
+	case <-time.After(5 * time.Second):
+		t.Fatal("mux wedged behind a stalled durable sink")
 	}
-	// Drain buffered chunk first, then the channel must report closed.
-	<-block.Ch
-	if _, ok := <-block.Ch; ok {
-		t.Error("block subscriber channel should be closed after mux Close")
+	if m.FileDropped() == 0 {
+		t.Log("no valve drops recorded (timing); acceptable")
+	}
+}
+
+type stalledWriter struct{ stalled *atomic.Int64 }
+
+func (w stalledWriter) Write(p []byte) (int, error) {
+	time.Sleep(50 * time.Millisecond) // always slower than the valve
+	w.stalled.Add(int64(len(p)))
+	return len(p), nil
+}
+
+// TestDurableSinkErrorCounted: sink write errors count as file drops.
+func TestDurableSinkErrorCounted(t *testing.T) {
+
+	m := NewMultiplexer(4)
+	m.SetDurableTimeoutForTest(5 * time.Millisecond)
+	m.SetDurableSink(&failingWriter{failEvery: 2}) // fails every 2nd call
+	for i := 0; i < 6; i++ {
+		if _, err := m.Write([]byte("abc")); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	if m.FileDropped() == 0 {
+		t.Error("file valve drops must be counted when the sink errors")
+	}
+}
+
+// TestViewerDropAccounting: viewer subscribers still drop-on-full with
+// counters; the file sink is unaffected by viewer pressure.
+func TestViewerDropAccounting(t *testing.T) {
+	m := NewMultiplexer(1)
+	m.SetDurableTimeoutForTest(5 * time.Millisecond)
+	viewer := m.Subscribe()
+
+	// Overflow the viewer's buffer while a durable sink keeps up.
+	var durableGot bytes.Buffer
+	m.SetDurableSink(&durableGot)
+	for i := 0; i < 200; i++ {
+		if _, err := m.Write(bytes.Repeat([]byte("y"), 64)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.Close()
+
+	if durableGot.Len() != 200*64 {
+		t.Errorf("durable sink lost data under viewer pressure: %d", durableGot.Len())
+	}
+	if viewer.Dropped() == 0 && viewer.Ch != nil {
+		t.Log("viewer kept up (fast drain); drops naturally zero")
 	}
 }

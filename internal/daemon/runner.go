@@ -32,7 +32,6 @@ type runningProc struct {
 	logFile *os.File     // per-job output.log; subscribed to mux
 
 	readerDone chan struct{} // closed when the PTY reader goroutine exits
-	writerDone chan struct{} // closed when the log writer goroutine exits
 	done       chan struct{} // closed at the end of watch(), after registry update — restart waits on this
 }
 
@@ -226,9 +225,11 @@ func (r *Runner) Start(j *job.Job) error {
 	}
 
 	mux := NewMultiplexer(64)
-	// The durable log writer uses block policy: backpressure instead of
-	// silent data loss (#2). Live viewers keep drop policy.
-	logSub := mux.SubscribeBlock()
+	// output.log is the mux's SYNCHRONOUS durable sink (#2, revised by
+	// the handoff fix): Write returning means the bytes are in the file —
+	// which makes the replay/follow handoff exact. Live viewers subscribe
+	// with drop policy.
+	mux.SetDurableSink(logFile)
 	merger := NewInputMerger(ptmx)
 
 	rp := &runningProc{
@@ -238,7 +239,6 @@ func (r *Runner) Start(j *job.Job) error {
 		merger:     merger,
 		logFile:    logFile,
 		readerDone: make(chan struct{}),
-		writerDone: make(chan struct{}),
 		done:       make(chan struct{}),
 	}
 	// Registration is the point of no return for shutdown coordination:
@@ -277,21 +277,6 @@ func (r *Runner) Start(j *job.Job) error {
 		}
 	}()
 
-	// Log writer: drain mux subscription to disk. Exits when mux closes.
-	go func() {
-		defer close(rp.writerDone)
-		defer func() { _ = logFile.Close() }()
-		for chunk := range logSub.Ch {
-			if _, err := logFile.Write(chunk); err != nil {
-				slog.Warn("write log", "err", err)
-				// Drop the rest; don't tear down the job for a bad disk.
-				for range logSub.Ch {
-				}
-				return
-			}
-		}
-	}()
-
 	if err := r.save(); err != nil {
 		slog.Warn("save after start", "err", err)
 	}
@@ -322,10 +307,11 @@ func (r *Runner) watch(hash string, rp *runningProc) {
 		<-rp.readerDone
 	}
 
-	// Tear down fanout: signals the log writer to drain and exit, plus
-	// any logs-follow subscribers see channel close.
+	// Tear down fanout: the durable sink already holds every mux'd byte
+	// (synchronous writes — the handoff fix), so closing the mux + file
+	// here loses nothing. Any logs-follow subscribers see channel close.
 	rp.mux.Close()
-	<-rp.writerDone
+	_ = rp.logFile.Close()
 
 	// Tear down input side: any attached client's source goroutine
 	// stops; CloseAll waits for buffered input to flush before returning.
