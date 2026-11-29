@@ -15,16 +15,24 @@ import (
 	"github.com/uhryniuk/godo/internal/service"
 )
 
+// runServicesList renders the installed-services table (shared by
+// `godo service ls` and the deprecated services alias).
+func runServicesList() {
+	config.InitConfig()
+	rows := gatherServiceRows(config.GetServiceDir())
+	renderServicesTable(os.Stdout, rows)
+}
+
 var servicesCmd = &cobra.Command{
 	Use:     "services",
-	Aliases: []string{"svc", "svcs", "service"},
-	Short:   "List installed service files",
+	Aliases: []string{"svc", "svcs"},
+	Short:   "Deprecated — use 'godo service ls'",
 	Args:    cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		config.InitConfig()
-		rows := gatherServiceRows(config.GetServiceDir())
-		renderServicesTable(os.Stdout, rows)
+		fmt.Fprintln(os.Stderr, "godo: 'services' is deprecated — use 'godo service ls'")
+		runServicesList()
 	},
+	Hidden: true,
 }
 
 type serviceRow struct {
