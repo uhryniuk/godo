@@ -378,15 +378,19 @@ godo wait srv --timeout 5m
 
 ## Roadmap
 
-v1 is feature-complete. Things on deck for **v2**, scoped after a dogfooding window:
+v1.x is feature-complete and hardened. What's next lives in
+**[docs/ROADMAP_V2.md](docs/ROADMAP_V2.md)** — the full design doc with prior
+art, tradeoffs, and an implementation plan for:
 
-- **Live job-to-job piping** — `godo pipe A B` fans A's output into B's input. The daemon's output multiplexer and input merger are already shaped for this; v2 just adds the RPC, cycle detection, and a TUI wire-view.
-- **Remote / agent-oriented surfaces** — HTTP frontend over the existing wire protocol so the TUI (or a web view, à la zellij) can connect to a daemon on another machine, plus exploration of agent-driven workflows where godo is both the runtime and the introspection surface.
-- **Reusable command aliases** — a lightweight `godo alias <name> -- <cmd>...` that survives `godo rm` and lets you re-launch by name (today the closest equivalent is a service file).
-- **Log rotation** — instead of a single ever-growing `output.log`, rotate at a configurable byte threshold (e.g. 50 MB default). Rotation happens in the log-writer goroutine on each write, producing numbered segments (`output.log`, `output.log.1`, `output.log.2`, …) up to a configurable keep count. `godo logs` and `logs -f` reassemble segments in order; oldest segments beyond the keep count are deleted. Config knobs: `log_max_bytes`, `log_max_files`.
-- **Ergonomic gaps** — `--quiet` and richer `--output` formats elsewhere, real `ionice` plumbing on Linux, live-upgrade that preserves running jobs across `godo upgrade`.
+- **v1.6 candidates** (small, no decisions needed): log rotation, Homebrew tap
+  + shell completions, process-tree metrics, real ionice
+- **v2 bets** (need a scope decision after the dogfooding window): queue
+  semantics (#18), \`godo pipe\` live job-to-job piping, remote daemon access
+  (TLS + shared secret), live upgrade preserving running jobs
+- **v2.0**: removal of the deprecated command aliases (RFC #13 migration end)
 
-See `TODO.md` (gitignored) for the running ledger.
+Design questions or feedback from dogfooding → open an issue referencing the
+relevant ROADMAP_V2 section.
 
 ## Where state lives
 
