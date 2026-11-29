@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -46,8 +47,18 @@ type Runner struct {
 	stoppedManually map[string]bool                  // user requested Stop; cleared on next Start
 	restartTimers   map[string]*time.Timer           // pending backoff restarts (#3)
 	attachClients   map[string]map[net.Conn]struct{} // live attach conns per hash (#20)
-	watchers        sync.WaitGroup
+	shuttingDown    bool                             // set by CancelAllRestarts; blocks new Starts (#14/#3 races)
+	// shutdownPublished is the atomic mirror of shuttingDown: Wait loads
+	// it for the happens-before edge with every watchers.Add (all of which
+	// complete before the Store, via mu).
+	shutdownPublished atomic.Bool
+	watchers          sync.WaitGroup
 }
+
+// ErrShuttingDown is returned by Start once CancelAllRestarts has run —
+// a timer callback that fired mid-shutdown must not spawn a child after
+// StopAll (orphan risk) nor touch watchers concurrently with Wait.
+var ErrShuttingDown = errors.New("daemon is shutting down")
 
 // NewRunner constructs a Runner. saveFn is invoked after every job state
 // transition; pass a no-op if you don't need persistence.
@@ -69,6 +80,9 @@ func NewRunner(reg *Registry, saveFn func() error) *Runner {
 func (r *Runner) ScheduleRestart(hash string, delay time.Duration, fn func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.shuttingDown {
+		return
+	}
 	if old, ok := r.restartTimers[hash]; ok {
 		old.Stop()
 	}
@@ -85,11 +99,16 @@ func (r *Runner) CancelRestart(hash string) {
 	}
 }
 
-// CancelAllRestarts drops every pending backoff restart. Used by daemon
-// shutdown so a timer can't spawn a child after StopAll (#3).
+// CancelAllRestarts drops every pending restart timer AND marks the
+// runner as shutting down: timer callbacks that already fired and are
+// still executing their Start get rejected by ErrShuttingDown, so no
+// child can spawn after StopAll and no watcher can race daemon.Run's
+// final Wait (#3, #14, and the race caught on macos runners).
 func (r *Runner) CancelAllRestarts() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.shuttingDown = true
+	r.shutdownPublished.Store(true)
 	for h, t := range r.restartTimers {
 		t.Stop()
 		delete(r.restartTimers, h)
@@ -149,6 +168,12 @@ func (r *Runner) Resize(hash string, cols, rows uint16) error {
 // Start clears any prior stoppedManually flag for j.Hash so explicit
 // restarts (or new auto-restarts after a fresh user Run) can proceed.
 func (r *Runner) Start(j *job.Job) error {
+	r.mu.Lock()
+	shutting := r.shuttingDown
+	r.mu.Unlock()
+	if shutting {
+		return ErrShuttingDown
+	}
 	if !j.State.CanTransition(job.Running) {
 		return fmt.Errorf("cannot start job in state %s", j.State)
 	}
@@ -216,8 +241,24 @@ func (r *Runner) Start(j *job.Job) error {
 		writerDone: make(chan struct{}),
 		done:       make(chan struct{}),
 	}
+	// Registration is the point of no return for shutdown coordination:
+	// watchers.Add happens under mu, gated on the shuttingDown flag, so
+	// after CancelAllRestarts no new watcher can be added — daemon.Run's
+	// final Wait cannot race a in-flight timer-callback Start, and a start
+	// that lost the race rolls back (kills the just-spawned child, no
+	// orphans). Without this, a fired scheduled-start/backoff callback
+	// spawning concurrently with shutdown raced watchers.Add vs Wait
+	// (caught by -race on macOS runners, #14/#3).
 	r.mu.Lock()
+	if r.shuttingDown {
+		r.mu.Unlock()
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = ptmx.Close()
+		_ = logFile.Close()
+		return ErrShuttingDown
+	}
 	r.procs[hash] = rp
+	r.watchers.Add(1)
 	r.mu.Unlock()
 
 	// PTY reader: drain ptmx into mux until EOF (child exit closes slave).
@@ -255,7 +296,6 @@ func (r *Runner) Start(j *job.Job) error {
 		slog.Warn("save after start", "err", err)
 	}
 
-	r.watchers.Add(1)
 	go func() {
 		defer r.watchers.Done()
 		r.watch(hash, rp)
@@ -507,8 +547,16 @@ func (r *Runner) SetOnExit(fn func(hash string, exitCode int, state job.State)) 
 	r.onExit = fn
 }
 
-// Wait blocks until every in-flight watch goroutine has exited.
+// Wait blocks until every in-flight watch goroutine has exited. The mu
+// acquire establishes a happens-before edge with any watchers.Add (made
+// under mu in Start), which the race detector requires since Wait
+// itself runs lock-free.
 func (r *Runner) Wait() {
+	// The atomic load pairs with CancelAllRestarts' Store (made under mu,
+	// after which no watchers.Add can occur — registration checks the
+	// flag in the same section), giving Wait the happens-before edge the
+	// race detector needs against any in-flight Start's Add.
+	r.shutdownPublished.Load()
 	r.watchers.Wait()
 }
 
