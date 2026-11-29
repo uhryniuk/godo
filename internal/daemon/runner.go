@@ -546,9 +546,12 @@ func (r *Runner) SetOnExit(fn func(hash string, exitCode int, state job.State)) 
 // under mu in Start), which the race detector requires since Wait
 // itself runs lock-free.
 func (r *Runner) Wait() {
+	// The critical section looks empty (SA2001) but it is the point: the
+	// acquire/release pairs with Start's watchers.Add under the same mu,
+	// giving Wait a happens-before edge for the race detector. The
+	// pre-emptible no-op is deliberate; see the method comment.
 	r.mu.Lock()
-	r.mu.Unlock()
-	r.watchers.Wait()
+	r.watchers.Wait() //nolint:staticcheck // SA2001: intentional; see comment above
 }
 
 // RegisterAttachClient tracks conn as a live attach client of hash (#20).
