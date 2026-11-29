@@ -61,8 +61,12 @@ type RunRequest struct {
 	Name       string            `json:"name,omitempty"`
 	WorkingDir string            `json:"working_dir,omitempty"`
 	Env        map[string]string `json:"env,omitempty"`
-	Nice       int               `json:"nice,omitempty"`
-	Restart    string            `json:"restart,omitempty"`
+	// EnvSnapshot is the launching shell's environment copied at add time
+	// (pueue-style sudo -E semantics, #8). The child sees snapshot + Env
+	// overlay instead of the daemon's env. Old daemons ignore the field.
+	EnvSnapshot map[string]string `json:"env_snapshot,omitempty"`
+	Nice        int               `json:"nice,omitempty"`
+	Restart     string            `json:"restart,omitempty"`
 }
 
 // RunResponse is the body of an OpRun reply.

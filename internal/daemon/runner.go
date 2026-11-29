@@ -165,7 +165,7 @@ func (r *Runner) Start(j *job.Job) error {
 
 	cmd := exec.Command(j.Command, j.Args...)
 	cmd.Dir = j.WorkingDir
-	cmd.Env = mergedEnv(j.Env)
+	cmd.Env = mergedEnv(j)
 	// pty.Start sets SysProcAttr to {Setsid: true, Setctty: true, Ctty: 0}
 	// so we don't need to configure them here.
 
@@ -535,9 +535,21 @@ func (r *Runner) StopAll() {
 	}
 }
 
-func mergedEnv(extra map[string]string) []string {
-	out := os.Environ()
-	for k, v := range extra {
+// mergedEnv builds the child's environment. Snapshot semantics (#8): when
+// the job records an EnvSnapshot (launching-shell copy for ad-hoc jobs,
+// daemon env for services), that REPLACES the daemon environ as the base,
+// with j.Env layered on top. Jobs without a snapshot keep the legacy
+// behavior (daemon env + overlay).
+func mergedEnv(j *job.Job) []string {
+	var out []string
+	if j.EnvSnapshot != nil {
+		for k, v := range j.EnvSnapshot {
+			out = append(out, k+"="+v)
+		}
+	} else {
+		out = os.Environ()
+	}
+	for k, v := range j.Env {
 		out = append(out, k+"="+v)
 	}
 	return out

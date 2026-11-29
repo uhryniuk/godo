@@ -22,6 +22,7 @@ var (
 	runNice       int
 	runIOnice     string
 	runRestart    string
+	runEnvDaemon  bool
 )
 
 var runCmd = &cobra.Command{
@@ -74,6 +75,9 @@ Use '--' to separate godo flags from the child command:
 			Nice:       runNice,
 			Restart:    runRestart,
 		}
+		if !runEnvDaemon {
+			req.EnvSnapshot = buildEnvSnapshot()
+		}
 		client := proto.NewClient(sock)
 		resp, err := client.Run(ctx, req)
 		if err != nil {
@@ -94,4 +98,5 @@ func init() {
 	runCmd.Flags().IntVar(&runNice, "nice", 0, "POSIX nice value (-20..19)")
 	runCmd.Flags().StringVar(&runIOnice, "ionice", "", "I/O priority (parsed but currently a no-op)")
 	runCmd.Flags().StringVar(&runRestart, "restart", "", "Restart policy: no | on-failure | always")
+	runCmd.Flags().BoolVar(&runEnvDaemon, "env-daemon", false, "use the daemon's environment instead of copying this shell's")
 }

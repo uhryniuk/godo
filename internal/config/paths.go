@@ -36,6 +36,11 @@ type CliConfig struct {
 
 	// Retention governs registry/log-dir housekeeping (#7).
 	Retention RetentionConfig `toml:"retention"`
+
+	// CopyEnv controls whether ad-hoc jobs inherit the launching shell's
+	// environment (sudo -E semantics, #8) or the daemon's (legacy).
+	// Absent = true; explicit false restores legacy behavior.
+	CopyEnv *bool `toml:"copy_env"`
 }
 
 // ResolveAttachReplayLines applies the default (1000) when the key is
