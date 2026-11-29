@@ -23,7 +23,7 @@ var (
 
 var listCmd = &cobra.Command{
 	Use:     "list",
-	Aliases: []string{"ps"},
+	Aliases: []string{"ps", "ls"},
 	Short:   "List all jobs",
 	Run: func(cmd *cobra.Command, args []string) {
 		switch listOutput {

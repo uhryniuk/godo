@@ -153,7 +153,7 @@ Targets accept either an exact name or a hash prefix.
 | Command                          | Behavior                                                               |
 | -------------------------------- | ---------------------------------------------------------------------- |
 | `godo [--name X] <cmd> [args...]` | Run `<cmd>` as a supervised job. `--name`/`-n` (before the command) labels the job for `stop`/`rm`/etc. Auto-spawns the daemon. |
-| `godo list [-o table\|json]` / `godo ps` | Print all jobs as a table (default) or full JSON records.       |
+| `godo list [-o table\|json]` / `godo ls` / `godo ps` | Print all jobs as a table (default) or full JSON records.       |
 | `godo stop <id\|name>`           | SIGTERM the job's process group; sets `cancelled`. Sends SIGCONT first so paused jobs unfreeze and receive the signal. |
 | `godo restart <id\|name>`        | Stop, wait for actual exit (escalating to SIGKILL after a grace window), then start again with the same spec and hash. |
 | `godo pause <id\|name>` / `godo resume <id\|name>` | Freeze a running job (SIGSTOP) / continue a paused one (SIGCONT). The process holds its memory, fds, and ports while paused — handy for "let me check something" without losing state. |
