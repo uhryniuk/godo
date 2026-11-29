@@ -250,6 +250,7 @@ func registerCommands() {
 		startCmd,
 		templateCmd,
 		servicesCmd,
+		manCmd,
 		monitCmd,
 		pruneCmd,
 		runCmd,

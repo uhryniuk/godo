@@ -2,9 +2,12 @@ package daemon
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/uhryniuk/godo/internal/job"
@@ -206,5 +209,57 @@ func TestShutdownRacesScheduledStart(t *testing.T) {
 		list, _ := proto.NewClient(d.socketPath).List(context.Background())
 		_ = list // socket is gone; absence of error above is what matters
 		os.RemoveAll(sockDir)
+	}
+}
+
+func mustTestDocsFS(t *testing.T) fs.FS {
+	t.Helper()
+	mem := fstest.MapFS{
+		"INDEX.md":          {Data: []byte("# godo docs index\n")},
+		"commands/send.md":  {Data: []byte("# send — godo writes to stdin\n")},
+		"guides/recipes.md": {Data: []byte("# recipes godo\n")},
+	}
+	return mem
+}
+
+// TestBootMaterializesDocs pins #71: daemon boot writes the embedded
+// runtime docs under <configdir>/docs so agents can read them directly.
+func TestBootMaterializesDocs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	docsFS := mustTestDocsFS(t)
+
+	sockDir, err := os.MkdirTemp("", "gd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	d := New(filepath.Join(sockDir, "godo.sock"))
+	d.SetDocs(docsFS)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
+	waitForSocket(t, d.socketPath, 2*time.Second)
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("daemon did not stop within 5s")
+		}
+	}()
+
+	// docs dir derives from the daemon's state dir parent (same rule as
+	// services), NOT from HOME.
+	docsDir := filepath.Join(filepath.Dir(d.stateDir), "docs")
+	for _, p := range []string{"INDEX.md", "commands/send.md", "guides/recipes.md"} {
+		body, err := os.ReadFile(filepath.Join(docsDir, p))
+		if err != nil {
+			t.Errorf("docs %s not materialized: %v", p, err)
+			continue
+		}
+		if !strings.Contains(string(body), "godo") {
+			t.Errorf("docs %s unexpectedly empty", p)
+		}
 	}
 }

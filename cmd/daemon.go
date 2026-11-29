@@ -23,6 +23,12 @@ func runDaemonForeground() {
 		BackoffResetSecs: cfg.BackoffResetSecs,
 	})
 	d.SetRetention(cfg.Retention)
+	// Wire every config knob HERE. A knob that skips this function is
+	// dead in production even if its unit tests pass — that's how global
+	// [hooks] were silently broken between #55 and #71 (tests construct
+	// daemons directly and set hooks themselves, masking the gap).
+	d.SetHooks(cfg.Hooks)
+	d.SetDocs(manDocsFS)
 	if err := d.Run(context.Background()); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

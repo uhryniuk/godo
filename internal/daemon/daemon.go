@@ -4,10 +4,12 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -48,6 +50,10 @@ type Daemon struct {
 	// Job metrics sampler state (#17).
 	metrics *metricsStore
 
+	// Embedded runtime docs (#71) — materialized to <configdir>/docs on
+	// boot so agents can read them directly from disk.
+	docsFS fs.FS
+
 	// Retention knobs (#7), set via SetRetention.
 	retention config.RetentionConfig
 
@@ -87,8 +93,37 @@ func (d *Daemon) Save() error {
 
 // Run starts the daemon. It blocks until ctx is cancelled or SIGTERM/SIGINT
 // is received. The Unix socket file is removed on exit.
+// SyncDocs materializes the embedded docs tree under destDir: creates
+// missing files, overwrites changed ones, leaves the rest alone (#71).
+func SyncDocs(fsys fs.FS, destDir string) error {
+	return fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		dest := filepath.Join(destDir, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+			return err
+		}
+		body, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return err
+		}
+		if existing, rerr := os.ReadFile(dest); rerr == nil && bytes.Equal(existing, body) {
+			return nil
+		}
+		return os.WriteFile(dest, body, 0o644)
+	})
+}
+
 func (d *Daemon) Run(ctx context.Context) error {
 	d.startedAt = time.Now()
+	// Materialize runtime docs for agents (#71): <configdir>/docs.
+	if d.docsFS != nil {
+		docsDir := filepath.Join(filepath.Dir(d.stateDir), "docs")
+		if err := SyncDocs(d.docsFS, docsDir); err != nil {
+			slog.Warn("docs materialize failed", "err", err)
+		}
+	}
 	if err := LoadRegistry(d.stateDir, d.registry); err != nil {
 		slog.Warn("load registry on boot", "err", err)
 	}
