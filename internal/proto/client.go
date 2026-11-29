@@ -186,7 +186,7 @@ func (c *Client) Shutdown(ctx context.Context) error {
 // predates 1.1 — with an actionable error if the legacy path hits its
 // 4 MiB frame limit.
 func (c *Client) Logs(ctx context.Context, target string) (*LogsResponse, error) {
-	out, err := c.logsStream(ctx, target)
+	out, err := c.logsStream(ctx, target, 0)
 	if err == nil {
 		return out, nil
 	}
@@ -197,8 +197,24 @@ func (c *Client) Logs(ctx context.Context, target string) (*LogsResponse, error)
 	return nil, err
 }
 
-func (c *Client) logsStream(ctx context.Context, target string) (*LogsResponse, error) {
-	body, _ := json.Marshal(TargetRequest{Target: target})
+// LogsTail is Logs with a server-side last-N-lines cap: the daemon
+// streams only the tail (plus a truncation marker when history was cut).
+// Used by attach replay and the TUI viewer so a 10 GB log doesn't replay
+// into the terminal (#21). Falls back to the legacy path (no tail) when
+// the daemon predates 1.1.
+func (c *Client) LogsTail(ctx context.Context, target string, tailLines int) (*LogsResponse, error) {
+	out, err := c.logsStream(ctx, target, tailLines)
+	if err == nil {
+		return out, nil
+	}
+	if strings.Contains(err.Error(), "unknown op") {
+		return c.logsLegacy(ctx, target)
+	}
+	return nil, err
+}
+
+func (c *Client) logsStream(ctx context.Context, target string, tailLines int) (*LogsResponse, error) {
+	body, _ := json.Marshal(LogsStreamRequest{Target: target, TailLines: tailLines})
 
 	conn, err := c.Dial(ctx)
 	if err != nil {

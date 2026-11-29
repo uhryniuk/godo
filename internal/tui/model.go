@@ -49,16 +49,21 @@ type Model struct {
 	logLines  []string
 	logScroll int
 
+	// replayLines caps history fetched by the log viewer (#21).
+	replayLines int
+
 	// pendingDelete holds the hash of a job awaiting y/N confirmation
 	// for removal. Empty when no prompt is active. The status bar
 	// renders the prompt; the next keypress resolves it.
 	pendingDelete string
 }
 
-// New constructs the model. It does NOT do any I/O — that happens in
-// Init / Update via tea.Cmds.
-func New(client *proto.Client) Model {
-	return Model{client: client}
+// New constructs the model. replayLines caps the history the in-TUI log
+// viewer fetches for non-running jobs (attach_replay_lines; 0 =
+// unlimited). It does NOT do any I/O — that happens in Init / Update via
+// tea.Cmds.
+func New(client *proto.Client, replayLines int) Model {
+	return Model{client: client, replayLines: replayLines}
 }
 
 // Init kicks off the first list fetch and the recurring tick.
@@ -113,7 +118,7 @@ func (m Model) fetchLogs(target, title string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		resp, err := client.Logs(ctx, target)
+		resp, err := client.LogsTail(ctx, target, m.replayLines)
 		if err != nil {
 			return logsLoadedMsg{title: title, err: err}
 		}

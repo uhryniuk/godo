@@ -86,6 +86,16 @@ type TargetRequest struct {
 	Target string `json:"target"`
 }
 
+// LogsStreamRequest targets OpLogsStream. TailLines > 0 asks the daemon
+// to stream only the last N lines (plus a truncation marker when the
+// history was cut) — used by attach replay and the TUI viewer (#21).
+// Older daemons that only understand the plain TargetRequest JSON still
+// decode this fine (target is present; tail is ignored).
+type LogsStreamRequest struct {
+	Target    string `json:"target"`
+	TailLines int    `json:"tail_lines,omitempty"`
+}
+
 // PruneRequest runs the retention + orphan sweep. Apply=false (default)
 // is a dry run: it reports what would go without touching anything (#7).
 type PruneRequest struct {

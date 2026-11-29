@@ -354,7 +354,7 @@ func (d *Daemon) handleLogs(req proto.Request) proto.Response {
 // size cap (#1). The legacy OpLogs request/response path is preserved for
 // pre-1.1 CLIs, which cannot parse the stream shape.
 func (d *Daemon) handleLogsStream(req proto.Request, conn net.Conn) {
-	var body proto.TargetRequest
+	var body proto.LogsStreamRequest
 	if err := json.Unmarshal(req.Body, &body); err != nil {
 		_ = proto.WriteFrame(conn, errf("decode target: %v", err))
 		return
@@ -367,7 +367,94 @@ func (d *Daemon) handleLogsStream(req proto.Request, conn net.Conn) {
 	if err := proto.WriteFrame(conn, proto.Response{OK: true}); err != nil {
 		return
 	}
-	streamFile(conn, filepath.Join(j.LogDir, outputLogName))
+	path := filepath.Join(j.LogDir, outputLogName)
+	if body.TailLines > 0 {
+		streamFileTail(conn, path, body.TailLines)
+		return
+	}
+	streamFile(conn, path)
+}
+
+// tailStartOffset returns the byte offset where the last maxLines of the
+// file begin (0 if the whole file fits). Reads backwards in 64 KiB chunks
+// counting newlines — no full-file read, so a 10 GB log tails as cheaply
+// as a 1 KB one (#21).
+func tailStartOffset(f *os.File, size int64, maxLines int) (int64, error) {
+	if maxLines <= 0 || size == 0 {
+		return 0, nil
+	}
+	const chunk = 64 << 10
+	var (
+		offset   = size
+		newlines int
+	)
+	buf := make([]byte, chunk)
+	for offset > 0 && newlines <= maxLines {
+		step := int64(chunk)
+		if offset < step {
+			step = offset
+		}
+		offset -= step
+		if _, err := f.ReadAt(buf[:step], offset); err != nil {
+			return 0, err
+		}
+		for i := step - 1; i >= 0; i-- {
+			if buf[i] == '\n' {
+				newlines++
+				if newlines > maxLines {
+					// Start just after this newline.
+					return offset + int64(i) + 1, nil
+				}
+			}
+		}
+	}
+	return 0, nil
+}
+
+// streamFileTail streams the last maxLines lines of the file, prefixed
+// with a truncation marker when history was cut (#21).
+func streamFileTail(conn net.Conn, path string, maxLines int) {
+	f, err := os.Open(path)
+	if err != nil {
+		_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
+		return
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
+		return
+	}
+	start, err := tailStartOffset(f, info.Size(), maxLines)
+	if err != nil {
+		_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
+		return
+	}
+	if start > 0 {
+		marker := fmt.Sprintf("[godo: showing last %d lines — full history: godo logs <id>]\n", maxLines)
+		_ = proto.WriteFrame(conn, proto.DataFrame{Data: []byte(marker)})
+	}
+
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
+		return
+	}
+	buf := make([]byte, 4096)
+	for {
+		n, rerr := f.Read(buf)
+		if n > 0 {
+			chunk := make([]byte, n)
+			copy(chunk, buf[:n])
+			if err := proto.WriteFrame(conn, proto.DataFrame{Data: chunk}); err != nil {
+				return
+			}
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
 }
 
 // streamFile writes the file's content as 4 KiB DataFrames followed by an

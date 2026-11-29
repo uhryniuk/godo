@@ -41,10 +41,13 @@ via 'godo run'. Window resizes are forwarded.`,
 		client := proto.NewClient(sock)
 
 		// Replay existing log before going live so the user sees what
-		// happened before they attached. Use a short-lived context for
-		// the one-shot RPC; the attach stream itself is unbounded.
+		// happened before they attached — capped to the last
+		// attach_replay_lines (default 1000, 0 = unlimited) so a huge log
+		// doesn't flood the terminal (#21). Short-lived context for the
+		// one-shot RPC; the attach stream itself is unbounded.
+		cfg := config.InitConfig()
 		replayCtx, replayCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if logs, err := client.Logs(replayCtx, args[0]); err == nil && logs.Output != "" {
+		if logs, err := client.LogsTail(replayCtx, args[0], cfg.ResolveAttachReplayLines()); err == nil && logs.Output != "" {
 			fmt.Print(logs.Output)
 		}
 		replayCancel()
