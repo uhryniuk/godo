@@ -56,6 +56,8 @@ godo attach d2a91e0c
 godo stop d2a91e0c           # SIGTERM, marks Cancelled
 godo restart d2a91e0c        # same hash, fresh PID
 godo rm d2a91e0c             # only when stopped; deletes the log dir
+                              # (--force stops a running/paused job first)
+                              # (--force stops a running/paused job first)
 
 # godo does NOT shell-tokenize: don't quote the whole command.
 #   bad:  godo "python3 -m http.server"   ← passed as one filename, exec fails
@@ -135,7 +137,7 @@ Targets accept either an exact name or a hash prefix.
 | `godo stop <id\|name>`           | SIGTERM the job's process group; sets `cancelled`. Sends SIGCONT first so paused jobs unfreeze and receive the signal. |
 | `godo restart <id\|name>`        | Stop, wait for actual exit (escalating to SIGKILL after a grace window), then start again with the same spec and hash. |
 | `godo pause <id\|name>` / `godo resume <id\|name>` | Freeze a running job (SIGSTOP) / continue a paused one (SIGCONT). The process holds its memory, fds, and ports while paused — handy for "let me check something" without losing state. |
-| `godo rm <id\|name>`             | Drop a stopped job from the registry and delete its log dir.           |
+| `godo rm <id\|name>`             | Drop a stopped job from the registry and delete its log dir. Refuses running/paused jobs; `--force` stops the live process first (TERM → KILL). |
 | `godo logs <id\|name>`           | Print the job's combined output.                                       |
 | `godo logs -f <id\|name>`        | Stream the log: replays existing content then forwards live writes.    |
 | `godo attach <id\|name>`         | Take over the job's PTY. Default detach: Ctrl+X then d ($GODO_DETACH overrides). |

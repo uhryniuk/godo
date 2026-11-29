@@ -98,7 +98,7 @@ func TestRemoveDeletesLogDirAndRegistryEntry(t *testing.T) {
 	if _, err := os.Stat(resp.Job.LogDir); err != nil {
 		t.Fatalf("log dir should exist before remove: %v", err)
 	}
-	if _, err := c.Remove(ctx, resp.Job.Hash); err != nil {
+	if _, err := c.Remove(ctx, resp.Job.Hash, false); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 	if _, err := os.Stat(resp.Job.LogDir); !os.IsNotExist(err) {
@@ -126,7 +126,7 @@ func TestRemoveRefusesRunningJob(t *testing.T) {
 	}
 	defer func() { _, _ = c.Stop(ctx, resp.Job.Hash) }()
 
-	_, err = c.Remove(ctx, resp.Job.Hash)
+	_, err = c.Remove(ctx, resp.Job.Hash, false)
 	if err == nil {
 		t.Fatal("expected Remove to refuse a running job")
 	}
@@ -524,5 +524,91 @@ func TestShutdownStopsRunningChildren(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("daemon did not exit after Shutdown with running child")
+	}
+}
+
+// TestRemoveRefusesPausedJob pins the #4 audit finding: a paused job is a
+// live process; removing it must be refused (it would orphan the frozen
+// process and delete its logs).
+func TestRemoveRefusesPausedJob(t *testing.T) {
+	sock, stop := startDaemon(t)
+	defer stop()
+
+	c := proto.NewClient(sock)
+	ctx := context.Background()
+
+	resp, err := c.Run(ctx, proto.RunRequest{
+		Command: "/bin/sh",
+		Args:    []string{"-c", "sleep 30"},
+	})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	defer func() { _, _ = c.Stop(ctx, resp.Job.Hash) }()
+
+	waitForJobState(t, c, resp.Job.Hash, job.Running, 2*time.Second)
+	if _, err := c.Pause(ctx, resp.Job.Hash); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+
+	pid := resp.Job.PID
+	_, err = c.Remove(ctx, resp.Job.Hash, false)
+	if err == nil {
+		t.Fatal("expected Remove to refuse a paused job")
+	}
+	if !strings.Contains(err.Error(), "paused") {
+		t.Errorf("error should mention paused state, got: %v", err)
+	}
+	// The frozen process must still be alive after the refused rm.
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Errorf("paused process %d should still be alive after refused rm: %v", pid, err)
+	}
+}
+
+// TestRemoveForceStopsPausedJob verifies rm --force terminates the live
+// process, waits for the exit to be recorded, then removes entry + logs.
+func TestRemoveForceStopsPausedJob(t *testing.T) {
+	sock, stop := startDaemon(t)
+	defer stop()
+
+	c := proto.NewClient(sock)
+	ctx := context.Background()
+
+	resp, err := c.Run(ctx, proto.RunRequest{
+		Command: "/bin/sh",
+		Args:    []string{"-c", "sleep 30"},
+	})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	waitForJobState(t, c, resp.Job.Hash, job.Running, 2*time.Second)
+	if _, err := c.Pause(ctx, resp.Job.Hash); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	logDir := resp.Job.LogDir
+	pid := resp.Job.PID
+
+	if _, err := c.Remove(ctx, resp.Job.Hash, true); err != nil {
+		t.Fatalf("rm --force: %v", err)
+	}
+
+	// Process must be gone (allow the kernel a moment to reap).
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(pid, 0); err != nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := syscall.Kill(pid, 0); err == nil {
+		t.Errorf("process %d still alive after rm --force", pid)
+	}
+	if _, err := os.Stat(logDir); !os.IsNotExist(err) {
+		t.Errorf("log dir should be gone after rm --force: stat=%v", err)
+	}
+	list, _ := c.List(ctx)
+	if len(list.Jobs) != 0 {
+		t.Errorf("registry should be empty after rm --force, got %d", len(list.Jobs))
 	}
 }
