@@ -228,7 +228,9 @@ func consumeLeadingName(args []string) (string, []string, error) {
 	return "", args, nil
 }
 
-func Execute() {
+// registerCommands attaches every command to rootCmd. Split from
+// Execute so tests can build the same command tree without running.
+func registerCommands() {
 	rootCmd.AddCommand(
 		supervisorCmd,
 		listCmd,
@@ -255,6 +257,10 @@ func Execute() {
 		upgradeCmd,
 		versionCmd,
 	)
+}
+
+func Execute() {
+	registerCommands()
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
