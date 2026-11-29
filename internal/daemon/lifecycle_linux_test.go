@@ -19,3 +19,21 @@ func procIsStopped(t *testing.T, pid int) bool {
 	}
 	return false
 }
+
+// procState returns the process state char from /proc/<pid>/status.
+func procState(t *testing.T, pid int) string {
+	t.Helper()
+	body, err := os.ReadFile("/proc/" + itoa(pid) + "/status")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(body), "\n") {
+		if strings.HasPrefix(line, "State:") {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				return fields[1]
+			}
+		}
+	}
+	return ""
+}
