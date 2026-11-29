@@ -33,7 +33,7 @@ func SaveRegistry(dir string, r *Registry) error {
 	}
 	tmpPath := tmp.Name()
 	if _, err := tmp.Write(body); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("write temp: %w", err)
 	}

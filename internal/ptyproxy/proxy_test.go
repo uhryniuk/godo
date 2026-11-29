@@ -18,7 +18,6 @@ type fakeStream struct {
 	resizes []resizeEvt
 	inbox   chan []byte // chunks the test wants to deliver via Read
 	closed  atomic.Bool
-	closeWG sync.WaitGroup
 }
 
 type resizeEvt struct{ cols, rows uint16 }

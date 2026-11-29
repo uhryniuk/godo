@@ -98,7 +98,7 @@ func parseDetachToken(t string) (byte, error) {
 	if len(t) >= 5 && strings.EqualFold(t[:5], "ctrl+") {
 		rest := t[5:]
 		if len(rest) != 1 {
-			return 0, fmt.Errorf("Ctrl+ requires a single character: %q", t)
+			return 0, fmt.Errorf("ctrl+ requires a single character: %q", t)
 		}
 		c := rest[0]
 		switch {
@@ -107,7 +107,7 @@ func parseDetachToken(t string) (byte, error) {
 		case c >= 'A' && c <= 'Z':
 			return c - 'A' + 1, nil
 		default:
-			return 0, fmt.Errorf("Ctrl+ requires a letter: %q", t)
+			return 0, fmt.Errorf("ctrl+ requires a letter: %q", t)
 		}
 	}
 	if len(t) == 1 {
