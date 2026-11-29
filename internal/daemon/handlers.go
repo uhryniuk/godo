@@ -668,11 +668,17 @@ func (d *Daemon) handleAttach(req proto.Request, conn net.Conn) {
 		}
 	}
 
-	if err := proto.WriteFrame(conn, proto.Response{OK: true}); err != nil {
-		return
-	}
+	// Register BEFORE the ack so any client that has seen the ack is
+	// guaranteed to be counted — an immediate List from the freshly
+	// attached client must observe itself (raced on fast Linux runners,
+	// caught by TestAttachCountsTransitions in #45).
 	d.runner.RegisterAttachClient(j.Hash, conn)
 	defer d.runner.UnregisterAttachClient(j.Hash, conn)
+
+	if err := proto.WriteFrame(conn, proto.Response{OK: true}); err != nil {
+		d.runner.UnregisterAttachClient(j.Hash, conn)
+		return
+	}
 
 	sub := mux.Subscribe()
 	src := merger.AddSource()
