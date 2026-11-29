@@ -58,6 +58,9 @@ type Model struct {
 	// attached maps hash -> live attach-client count from the last List.
 	attached map[string]int
 
+	// metrics maps hash -> latest CPU/RSS sample (#17).
+	metrics map[string]proto.JobMetric
+
 	// pendingDelete holds the hash of a job awaiting y/N confirmation
 	// for removal. Empty when no prompt is active. The status bar
 	// renders the prompt; the next keypress resolves it.
@@ -88,6 +91,7 @@ func tickCmd() tea.Cmd {
 type jobsLoadedMsg struct {
 	jobs     []job.Job
 	attached map[string]int
+	metrics  map[string]proto.JobMetric
 	err      error
 }
 
@@ -101,7 +105,7 @@ func (m Model) fetchJobs() tea.Cmd {
 		if err != nil {
 			return jobsLoadedMsg{err: err}
 		}
-		return jobsLoadedMsg{jobs: resp.Jobs, attached: resp.Attached}
+		return jobsLoadedMsg{jobs: resp.Jobs, attached: resp.Attached, metrics: resp.Metrics}
 	}
 }
 
@@ -212,6 +216,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loadErr = nil
 		m.jobs = msg.jobs
 		m.attached = msg.attached
+		m.metrics = msg.metrics
 		// Clamp selection if the list shrank.
 		if m.selected >= len(m.jobs) {
 			m.selected = len(m.jobs) - 1
@@ -604,14 +609,26 @@ func (m Model) viewDashboard() string {
 	if len(m.jobs) == 0 && m.loadErr == nil {
 		b.WriteString("  (no jobs)\n")
 	}
+	var totalCPU float64
+	var totalRSS int64
 	for i, j := range m.jobs {
 		row := renderRow(j, now, i == m.selected)
+		if met, ok := m.metrics[j.Hash]; ok {
+			row += fmt.Sprintf("  %5.1f%% %6.1fMB", met.CPUPercent, float64(met.RSSKB)/1024)
+			totalCPU += met.CPUPercent
+			totalRSS += met.RSSKB
+		}
 		if m.attached[j.Hash] > 0 {
 			// ATT marker: someone is attached (#20).
 			row += "  ⏺"
 		}
 		b.WriteString(row)
 		b.WriteString("\n")
+	}
+
+	if len(m.metrics) > 0 {
+		fmt.Fprintf(&b, "  total: %.1f%% CPU, %.1fMB RSS across %d live jobs\n",
+			totalCPU, float64(totalRSS)/1024, len(m.metrics))
 	}
 
 	b.WriteString("\n")

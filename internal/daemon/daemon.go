@@ -45,6 +45,9 @@ type Daemon struct {
 	// Exit hooks (#15), set via SetHooks.
 	hooksCfg config.HooksConfig
 
+	// Job metrics sampler state (#17).
+	metrics *metricsStore
+
 	// Retention knobs (#7), set via SetRetention.
 	retention config.RetentionConfig
 
@@ -72,6 +75,7 @@ func New(socketPath string) *Daemon {
 	d.runner.SetOnExit(d.onJobExit)
 	d.cron = newCronner(d.spawnCronJob)
 	d.SetBackoffPolicy(BackoffPolicy{}) // install defaults
+	d.metrics = newMetricsStore()
 	return d
 }
 
@@ -97,6 +101,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.reconcileBootedJobs()
 	d.applyServicesOnBoot()
 	d.cron.Start()
+
+	// Job metrics sampling (#17): one batched OS query per 2s tick.
+	metricsStop := make(chan struct{})
+	go d.startMetricsLoop(metricsStop)
 
 	// Remove stale socket from a prior crashed daemon. If a live daemon owns
 	// it, the Listen call below will fail and we exit cleanly.
@@ -148,6 +156,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.cron.Stop()
 	// Drop pending backoff timers BEFORE StopAll so no delayed respawn can
 	// fire during or after child teardown (#3).
+	close(metricsStop)
 	d.runner.CancelAllRestarts()
 	// Halt every supervised child and wait for their watchers to finish
 	// so no goroutine writes to the registry after we save it below.

@@ -1025,10 +1025,27 @@ func (d *Daemon) handleRun(req proto.Request) proto.Response {
 }
 
 func (d *Daemon) handleList() proto.Response {
+	// Metrics are filtered to currently-live jobs: the sampler publishes
+	// on a 2s tick and a just-exited job would otherwise carry a stale
+	// sample for up to a full tick (#17).
+	pidToHash := d.runner.LivePIDs()
+	liveHashes := make(map[string]bool, len(pidToHash))
+	for _, hash := range pidToHash {
+		liveHashes[hash] = true
+	}
+	allMetrics := d.metrics.MetricsSnapshot()
+	liveMetrics := make(map[string]proto.JobMetric, len(allMetrics))
+	for h, m := range allMetrics {
+		if liveHashes[h] {
+			liveMetrics[h] = m
+		}
+	}
+
 	return ok(proto.ListResponse{
 		Jobs:     d.registry.Snapshot(),
 		Dropped:  d.runner.DroppedTotals(),
 		Attached: d.runner.AttachCounts(),
+		Metrics:  liveMetrics,
 	})
 }
 

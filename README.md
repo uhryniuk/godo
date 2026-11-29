@@ -108,6 +108,8 @@ godo services          # or: godo svc / godo svcs / godo service
 # JSON output for scripting:
 godo list -o json | jq '.[] | select(.state=="running") | .name'
 
+# With CPU/memory for live jobs (sampled every 2s):
+godo list --metrics
 # Replace the running daemon with a freshly built godo (kills running jobs).
 # Subsequent CLI calls also print a dim notice when the supervisor binary
 # doesn't match the CLI build, prompting an upgrade.
