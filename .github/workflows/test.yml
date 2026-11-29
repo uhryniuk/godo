@@ -7,7 +7,13 @@ on:
   workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # When invoked via workflow_call (from release.yml), github.workflow/ref
+  # mirror the CALLER — an identical group template would collide with the
+  # caller's own concurrency group and deadlock the called workflow (seen
+  # as the release job skipping with no test jobs at all, v1.3.0 run
+  # 46211403836). Appending the caller's run_id makes the group unique in
+  # call context.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}${{ github.event_name == 'workflow_call' && format('-call-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
