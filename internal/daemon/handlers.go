@@ -521,7 +521,10 @@ func (d *Daemon) handleRun(req proto.Request) proto.Response {
 	j := job.New(body.Command, body.Args, opts...)
 	if err := d.registry.Add(j); err != nil {
 		if errors.Is(err, ErrNameTaken) {
-			return errf("name already in use: %s", body.Name)
+			// j.Name is the resolved name — body.Name may be empty for implicit
+			// names, which previously produced the baffling 'name already in
+			// use: ' with nothing after the colon (#5).
+			return errf("%v", err)
 		}
 		return errf("register: %v", err)
 	}

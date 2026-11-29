@@ -526,3 +526,33 @@ func TestShutdownStopsRunningChildren(t *testing.T) {
 		t.Fatal("daemon did not exit after Shutdown with running child")
 	}
 }
+
+// TestRunSameCommandTwice pins the #5 repro: identical quick commands must
+// both run, with suffixed implicit names.
+func TestRunSameCommandTwice(t *testing.T) {
+	sock, stop := startDaemon(t)
+	defer stop()
+
+	c := proto.NewClient(sock)
+	ctx := context.Background()
+
+	req := proto.RunRequest{Command: "/bin/sh", Args: []string{"-c", "true"}}
+	r1, err := c.Run(ctx, req)
+	if err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	waitForJobState(t, c, r1.Job.Hash, job.Completed, 2*time.Second)
+
+	r2, err := c.Run(ctx, req)
+	if err != nil {
+		t.Fatalf("second identical run must succeed (got: %v)", err)
+	}
+	waitForJobState(t, c, r2.Job.Hash, job.Completed, 2*time.Second)
+
+	if r1.Job.Hash == r2.Job.Hash {
+		t.Fatal("two runs should have distinct hashes")
+	}
+	if r2.Job.Name != r1.Job.Name+"-2" {
+		t.Errorf("second run name should be %q, got %q", r1.Job.Name+"-2", r2.Job.Name)
+	}
+}

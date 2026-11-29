@@ -88,6 +88,12 @@ type Job struct {
 	PID     int      `json:"pid"`
 	State   State    `json:"state"`
 
+	// Named records whether the name was explicitly requested (--name,
+	// service file, cron) rather than derived from the command line. Only
+	// explicit names are unique; implicit names get a -N suffix on collision
+	// so the same command can run twice (#5).
+	Named bool `json:"named,omitempty"`
+
 	StartedAt    time.Time `json:"started_at,omitempty"`
 	ExitedAt     time.Time `json:"exited_at,omitempty"`
 	ExitCode     int       `json:"exit_code"`
@@ -146,7 +152,14 @@ func (j *Job) ShortID() string {
 // Option configures a Job at construction time.
 type Option func(*Job)
 
-func WithName(name string) Option      { return func(j *Job) { j.Name = name } }
+// WithName labels the job for targeting. Explicitly named jobs claim their
+// name exclusively (uniqueness enforced by the registry).
+func WithName(name string) Option {
+	return func(j *Job) {
+		j.Name = name
+		j.Named = true
+	}
+}
 func WithPID(pid int) Option           { return func(j *Job) { j.PID = pid } }
 func WithState(s State) Option         { return func(j *Job) { j.State = s } }
 func WithWorkingDir(dir string) Option { return func(j *Job) { j.WorkingDir = dir } }

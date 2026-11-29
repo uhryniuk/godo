@@ -32,17 +32,46 @@ func NewRegistry() *Registry {
 	return &Registry{jobs: make(map[string]*job.Job)}
 }
 
-// Add registers j. Fails if its Name is already taken by a different job.
+// Add registers j. Explicitly named jobs (WithName: --name, services,
+// cron) claim their name exclusively — a collision is ErrNameTaken.
+// Implicit names (derived from the command line) are deduped with a -N
+// suffix ("cmd", "cmd-2", …) so the same command can be run again without
+// removing the previous entry (#5). Explicit names always win: an implicit
+// job that collides with any existing name gets suffixed.
 func (r *Registry) Add(j *job.Job) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, existing := range r.jobs {
-		if existing.Hash != j.Hash && existing.Name == j.Name {
+	if !r.nameFreeLocked(j.Name, j.Hash) {
+		if j.Named {
 			return fmt.Errorf("%w: %q", ErrNameTaken, j.Name)
+		}
+		base := j.Name
+		ok := false
+		for i := 2; i < 1000; i++ {
+			candidate := fmt.Sprintf("%s-%d", base, i)
+			if r.nameFreeLocked(candidate, j.Hash) {
+				j.Name = candidate
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return fmt.Errorf("%w: could not derive a unique name for %q", ErrNameTaken, base)
 		}
 	}
 	r.jobs[j.Hash] = j
 	return nil
+}
+
+// nameFreeLocked reports whether name is unclaimed (excluding excludeHash's
+// own entry). Caller must hold r.mu.
+func (r *Registry) nameFreeLocked(name, excludeHash string) bool {
+	for _, existing := range r.jobs {
+		if existing.Hash != excludeHash && existing.Name == name {
+			return false
+		}
+	}
+	return true
 }
 
 // Get returns the job with the given hash, or ErrNotFound. The returned
