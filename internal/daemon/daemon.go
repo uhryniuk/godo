@@ -42,6 +42,9 @@ type Daemon struct {
 
 	startedAt time.Time
 
+	// Exit hooks (#15), set via SetHooks.
+	hooksCfg config.HooksConfig
+
 	// Retention knobs (#7), set via SetRetention.
 	retention config.RetentionConfig
 

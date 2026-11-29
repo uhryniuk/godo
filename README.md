@@ -281,6 +281,34 @@ godo wait etl --timeout 1h && godo run --name load ./load.sh
 godo wait srv --until "Listening on" --timeout 30
 ```
 
+## Exit hooks
+
+The daemon can run commands when jobs reach a terminal state — desktop
+notifications, webhooks, incident tickets:
+
+```toml
+# ~/.godo/config.toml (global)
+[hooks]
+on_exit    = "~/bin/notify-godo %n %s %e"     # every terminal state
+on_fail    = "osascript -e 'display notification "%n failed (%e)" with title "godo"'"
+on_success = "~/bin/backup-ok %n"
+only_final = true   # skip while a restart policy is respawning (default true)
+```
+
+```toml
+# ~/.godo/services/backup.toml (per-service overrides the global hook)
+[hooks]
+on_success = "~/bin/backup-ok %n"
+```
+
+Tokens: `%n` name, `%h` short hash, `%e` exit code, `%s` state, `%L` log
+path — the same values export as `GODO_JOB_NAME`, `GODO_JOB_HASH`,
+`GODO_EXIT_CODE`, `GODO_STATE`, `GODO_LOG_PATH`. Hooks run via `sh -c`
+with a 10s timeout; failures are logged, never fatal. With
+`only_final = true` a crash-looping job notifies once (at backoff
+exhaustion) instead of once per crash. `godo stop` fires `on_exit` but
+never `on_fail`.
+
 ## Retention & pruning
 
 Every cron fire creates a new registry entry, and finished jobs accumulate —

@@ -37,6 +37,18 @@ type Spec struct {
 	IOnice     string            `toml:"ionice"`
 
 	Cron CronSpec `toml:"cron"`
+
+	// Hooks are per-service overrides of the global [hooks] config (#15).
+	// A set field here replaces the global hook for that event entirely.
+	Hooks HooksSpec `toml:"hooks"`
+}
+
+// HooksSpec mirrors config-level hooks for one service (#15).
+type HooksSpec struct {
+	OnExit    string `toml:"on_exit"`
+	OnSuccess string `toml:"on_success"`
+	OnFail    string `toml:"on_fail"`
+	OnlyFinal *bool  `toml:"only_final"`
 }
 
 // CronSpec is the optional [cron] table. Empty Schedule = no cron.

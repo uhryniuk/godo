@@ -863,6 +863,11 @@ func (d *Daemon) SetRetention(rc config.RetentionConfig) {
 	d.retention = rc
 }
 
+// SetHooks installs exit-hook commands (config.toml [hooks], #15).
+func (d *Daemon) SetHooks(h config.HooksConfig) {
+	d.hooksCfg = h
+}
+
 // SetBackoffPolicy installs restart backoff knobs (from config.toml
 // restart_max / backoff_reset_secs). Call before Run.
 func (d *Daemon) SetBackoffPolicy(p BackoffPolicy) {
@@ -885,74 +890,76 @@ func jitter(d time.Duration) time.Duration {
 // onJobExit applies the restart policy with exponential backoff (#3).
 // Called from runner.watch after the terminal state is recorded.
 func (d *Daemon) onJobExit(hash string, exitCode int, state job.State) {
-	if state == job.Cancelled {
-		return // user-requested stop, no auto restart
-	}
-	// Stop may have raced with the watcher and lost the state-update
-	// race; honor the stoppedManually flag regardless of recorded state
-	// so a Stop is never silently overridden by a restart.
-	if d.runner.WasStopped(hash) {
-		return
-	}
+	// Cancelled (or a Stop that won the race) is user intent: no restart.
+	// on_exit hooks still fire — the job did reach a terminal state (#15).
+	userStopped := state == job.Cancelled || d.runner.WasStopped(hash)
+
 	snap, err := d.registry.GetCopy(hash)
 	if err != nil {
 		return
 	}
-	if snap.Restart == job.RestartNo || !snap.Restart.ShouldRestart(exitCode) {
-		return
-	}
 
-	// Streak resets after a stable run (backoff_reset_secs, default 60):
-	// a job that ran fine for a while and then failed starts over cheap.
-	streak := snap.FailStreak + 1
-	if !snap.StartedAt.IsZero() &&
-		time.Since(snap.StartedAt) >= time.Duration(d.backoffResetSecs)*time.Second {
-		streak = 1
-	}
-
-	// Budget: after restart_max consecutive fast failures, stop trying
-	// until a human intervenes.
-	if d.restartMax > 0 && streak > d.restartMax {
-		_ = d.registry.Update(hash, func(j *job.Job) {
-			j.FailStreak = streak
-			j.RestartsExhausted = true
-		})
-		slog.Warn("restart budget exhausted; leaving job failed",
-			"id", snap.ShortID(), "name", snap.Name, "streak", streak,
-			"max", d.restartMax, "hint", "godo restart <name> clears the budget")
-		return
-	}
-
-	delay := jitter(job.BaseBackoff(streak))
-	if err := d.registry.Update(hash, func(j *job.Job) {
-		j.RestartCount++
-		j.FailStreak = streak
-		j.RestartsExhausted = false
-		j.State = job.Pending
-		j.PID = 0
-		j.ExitCode = 0
-		j.ExitedAt = time.Time{}
-	}); err != nil {
-		slog.Warn("restart: reset failed", "id", snap.ShortID(), "err", err)
-		return
-	}
-	slog.Info("restart scheduled", "id", snap.ShortID(), "name", snap.Name,
-		"streak", streak, "delay", delay.Round(time.Millisecond))
-
-	// Arm the delayed respawn. Guards inside the callback make a user Stop
-	// or Remove during the wait win over the timer.
-	d.runner.ScheduleRestart(hash, delay, func() {
-		if d.runner.WasStopped(hash) {
-			return
+	willRespawn := false
+	if !userStopped && snap.Restart != job.RestartNo && snap.Restart.ShouldRestart(exitCode) {
+		// Streak resets after a stable run (backoff_reset_secs, default
+		// 60): a job that ran fine for a while and then failed starts
+		// over cheap.
+		streak := snap.FailStreak + 1
+		if !snap.StartedAt.IsZero() &&
+			time.Since(snap.StartedAt) >= time.Duration(d.backoffResetSecs)*time.Second {
+			streak = 1
 		}
-		fresh, err := d.registry.GetCopy(hash)
-		if err != nil || fresh.State != job.Pending {
-			return
+
+		// Budget: after restart_max consecutive fast failures, stop
+		// trying until a human intervenes.
+		if d.restartMax > 0 && streak > d.restartMax {
+			_ = d.registry.Update(hash, func(j *job.Job) {
+				j.FailStreak = streak
+				j.RestartsExhausted = true
+			})
+			slog.Warn("restart budget exhausted; leaving job failed",
+				"id", snap.ShortID(), "name", snap.Name, "streak", streak,
+				"max", d.restartMax, "hint", "godo restart <name> clears the budget")
+		} else {
+			willRespawn = true
+			delay := jitter(job.BaseBackoff(streak))
+			if err := d.registry.Update(hash, func(j *job.Job) {
+				j.RestartCount++
+				j.FailStreak = streak
+				j.RestartsExhausted = false
+				j.State = job.Pending
+				j.PID = 0
+				j.ExitCode = 0
+				j.ExitedAt = time.Time{}
+			}); err != nil {
+				slog.Warn("restart: reset failed", "id", snap.ShortID(), "err", err)
+				willRespawn = false
+			} else {
+				slog.Info("restart scheduled", "id", snap.ShortID(), "name", snap.Name,
+					"streak", streak, "delay", delay.Round(time.Millisecond))
+				// Arm the delayed respawn. Guards inside the callback make
+				// a user Stop or Remove during the wait win over the timer.
+				d.runner.ScheduleRestart(hash, delay, func() {
+					if d.runner.WasStopped(hash) {
+						return
+					}
+					fresh, err := d.registry.GetCopy(hash)
+					if err != nil || fresh.State != job.Pending {
+						return
+					}
+					if err := d.runner.Start(&fresh); err != nil {
+						slog.Error("restart: start failed", "id", fresh.ShortID(), "err", err)
+					}
+				})
+			}
 		}
-		if err := d.runner.Start(&fresh); err != nil {
-			slog.Error("restart: start failed", "id", fresh.ShortID(), "err", err)
-		}
-	})
+	}
+
+	// Exit hooks (#15): fire after the registry save. only_final (default
+	// true) suppresses them while the policy is about to respawn, so a
+	// crash loop notifies once at exhaustion instead of every crash.
+	snapCopy := snap
+	d.fireExitHooks(&snapCopy, exitCode, state, !willRespawn)
 }
 
 func (d *Daemon) handleRun(req proto.Request) proto.Response {
