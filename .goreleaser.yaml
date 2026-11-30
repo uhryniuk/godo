@@ -64,11 +64,8 @@ changelog:
 #     license: "MIT"
 #     install: |
 #       bin.install "godo"
-#       bash_output = Utils.safe_popen_read("#{bin}/godo", "completion", "bash")
-#       (bash/"godo").write bash_output
-#       zsh_output = Utils.safe_popen_read("#{bin}/godo", "completion", "zsh")
-#       (zsh/"_godo").write zsh_output
-#       fish_output = Utils.safe_popen_read("#{bin}/godo", "completion", "fish")
-#       (fish/"godo.fish").write fish_output
+#       (bash_completion/"godo").write Utils.safe_popen_read("#{bin}/godo", "completion", "bash")
+#       (zsh_completion/"_godo").write Utils.safe_popen_read("#{bin}/godo", "completion", "zsh")
+#       (fish_completion/"godo.fish").write Utils.safe_popen_read("#{bin}/godo", "completion", "fish")
 #     test: |
-#       system "#{bin}/godo", "--version"
+#       assert_match "run", shell_output("#{bin}/godo --help")  # no --version flag

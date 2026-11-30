@@ -15,20 +15,27 @@ TAP_REPO="uhryniuk/homebrew-tap"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# Fetch release asset checksums (goreleaser publishes .tar.gz per platform).
-for asset in "godo_${VERSION}_darwin_amd64.tar.gz" \
-             "godo_${VERSION}_darwin_arm64.tar.gz" \
-             "godo_${VERSION}_linux_amd64.tar.gz" \
-             "godo_${VERSION}_linux_arm64.tar.gz"; do
-  url="https://github.com/${REPO}/releases/download/${VERSION}/${asset}"
-  echo "downloading ${asset}..." >&2
-  gh release download "${VERSION}" --repo "${REPO}" --pattern "${asset}" --dir "${WORK}"
-done
+# goreleaser publishes checksums.txt (asset names use {{ .Version }},
+# i.e. the tag WITHOUT the leading v). Verify local hashes against it
+# — never trust the download alone.
+VER_SHORT="${VERSION#v}"
+gh release download "${VERSION}" --repo "${REPO}" \
+  --pattern "godo_${VER_SHORT}_checksums.txt" --dir "${WORK}"
+CHECKSUMS="${WORK}/godo_${VER_SHORT}_checksums.txt"
+[ -f "${CHECKSUMS}" ] || { echo "checksums.txt missing from release" >&2; exit 1; }
 
-SHA_DARWIN_AMD64=$(shasum -a 256 "${WORK}/godo_${VERSION}_darwin_amd64.tar.gz" | cut -d' ' -f1)
-SHA_DARWIN_ARM64=$(shasum -a 256 "${WORK}/godo_${VERSION}_darwin_arm64.tar.gz" | cut -d' ' -f1)
-SHA_LINUX_AMD64=$(shasum -a 256 "${WORK}/godo_${VERSION}_linux_amd64.tar.gz" | cut -d' ' -f1)
-SHA_LINUX_ARM64=$(shasum -a 256 "${WORK}/godo_${VERSION}_linux_arm64.tar.gz" | cut -d' ' -f1)
+sha_for() {
+  grep "godo_${VER_SHORT}_$1.tar.gz" "${CHECKSUMS}" | cut -d' ' -f1
+}
+SHA_DARWIN_AMD64=$(sha_for darwin_amd64)
+SHA_DARWIN_ARM64=$(sha_for darwin_arm64)
+SHA_LINUX_AMD64=$(sha_for linux_amd64)
+SHA_LINUX_ARM64=$(sha_for linux_arm64)
+for pair in "darwin_amd64:${SHA_DARWIN_AMD64}" "darwin_arm64:${SHA_DARWIN_ARM64}" \
+            "linux_amd64:${SHA_LINUX_AMD64}" "linux_arm64:${SHA_LINUX_ARM64}"; do
+  plat="${pair%%:*}"; sha="${pair##*:}"
+  [ -n "${sha}" ] || { echo "no sha256 for ${plat} in checksums.txt" >&2; exit 1; }
+done
 
 VER="${VERSION#v}"
 FORMULA="${WORK}/godo.rb"
@@ -41,39 +48,37 @@ class Godo < Formula
 
   on_macos do
     if Hardware::CPU.intel?
-      url "https://github.com/${REPO}/releases/download/${VERSION}/godo_${VERSION}_darwin_amd64.tar.gz"
+      url "https://github.com/${REPO}/releases/download/${VERSION}/godo_${VER_SHORT}_darwin_amd64.tar.gz"
       sha256 "${SHA_DARWIN_AMD64}"
     end
     if Hardware::CPU.arm?
-      url "https://github.com/${REPO}/releases/download/${VERSION}/godo_${VERSION}_darwin_arm64.tar.gz"
+      url "https://github.com/${REPO}/releases/download/${VERSION}/godo_${VER_SHORT}_darwin_arm64.tar.gz"
       sha256 "${SHA_DARWIN_ARM64}"
     end
   end
 
   on_linux do
     if Hardware::CPU.intel?
-      url "https://github.com/${REPO}/releases/download/${VERSION}/godo_${VERSION}_linux_amd64.tar.gz"
+      url "https://github.com/${REPO}/releases/download/${VERSION}/godo_${VER_SHORT}_linux_amd64.tar.gz"
       sha256 "${SHA_LINUX_AMD64}"
     end
     if Hardware::CPU.arm?
-      url "https://github.com/${REPO}/releases/download/${VERSION}/godo_${VERSION}_linux_arm64.tar.gz"
+      url "https://github.com/${REPO}/releases/download/${VERSION}/godo_${VER_SHORT}_linux_arm64.tar.gz"
       sha256 "${SHA_LINUX_ARM64}"
     end
   end
 
   def install
     bin.install "godo"
-    bash_output = Utils.safe_popen_read("\#{bin}/godo", "completion", "bash")
-    (bash/"godo").write bash_output
-    zsh_output = Utils.safe_popen_read("\#{bin}/godo", "completion", "zsh")
-    (zsh/"_godo").write zsh_output
-    fish_output = Utils.safe_popen_read("\#{bin}/godo", "completion", "fish")
-    (fish/"godo.fish").write fish_output
+    (bash_completion/"godo").write Utils.safe_popen_read("#{bin}/godo", "completion", "bash")
+    (zsh_completion/"_godo").write Utils.safe_popen_read("#{bin}/godo", "completion", "zsh")
+    (fish_completion/"godo.fish").write Utils.safe_popen_read("#{bin}/godo", "completion", "fish")
   end
 
   test do
-    system "\#{bin}/godo", "--version"
-    assert_match "run", shell_output("\#{bin}/godo", "--help")
+    # godo has no --version flag (unknown args are job specs); --help
+    # carries the version line.
+    assert_match "run", shell_output("#{bin}/godo --help")
   end
 end
 EOF
