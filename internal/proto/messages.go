@@ -18,6 +18,9 @@ const (
 	OpRestart        Op = "Restart"
 	OpRemove         Op = "Remove"
 	OpPause          Op = "Pause"
+	OpQueueList      Op = "QueueList"
+	OpQueuePause     Op = "QueuePause"
+	OpQueueResume    Op = "QueueResume"
 	OpResume         Op = "Resume"
 	OpLogs           Op = "Logs"       // one-shot, returns full content (legacy, <= MaxFrameSize)
 	OpLogsStream     Op = "LogsStream" // one-shot, streams content as DataFrames + EOF (#1: no size cap)
@@ -83,6 +86,31 @@ type RunRequest struct {
 // RunResponse is the body of an OpRun reply.
 type RunResponse struct {
 	Job job.Job `json:"job"`
+}
+
+// QueueNameRequest targets OpQueuePause/OpQueueResume (#64).
+type QueueNameRequest struct {
+	Name string `json:"name"`
+}
+
+// QueueInfo is one row of a QueueListResponse (#64).
+type QueueInfo struct {
+	Name        string `json:"name"`
+	MaxParallel int    `json:"max_parallel"`
+	Running     int    `json:"running"`
+	Waiting     int    `json:"waiting"`
+	Paused      bool   `json:"paused"`
+}
+
+// QueueListResponse is the body of an OpQueueList reply (#64).
+type QueueListResponse struct {
+	Queues []QueueInfo `json:"queues"`
+}
+
+// QueueOpResponse is the body of OpQueuePause/OpQueueResume (#64).
+type QueueOpResponse struct {
+	Name   string `json:"name"`
+	Paused bool   `json:"paused"`
 }
 
 // ListResponse is the body of an OpList reply.

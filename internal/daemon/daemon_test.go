@@ -9,6 +9,7 @@ import (
 
 	"go.uber.org/goleak"
 
+	"github.com/uhryniuk/godo/internal/config"
 	"github.com/uhryniuk/godo/internal/proto"
 )
 
@@ -48,6 +49,47 @@ func startDaemon(t *testing.T) (sock string, stop func()) {
 	done := make(chan error, 1)
 	go func() { done <- d.Run(ctx) }()
 
+	waitForSocket(t, sock, 2*time.Second)
+	return sock, func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("daemon Run returned: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Error("daemon did not stop within 2s of cancel")
+		}
+	}
+}
+
+// startDaemonWithQueues: startDaemon + SetQueues (the cmd layer's
+// config wiring, injected directly for tests, #64).
+func startDaemonWithQueues(t *testing.T, defs map[string]int) (string, func()) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "gd")
+	if err != nil {
+		t.Fatalf("mktemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("HOME", dir)
+	sock := filepath.Join(dir, "godo.sock")
+	d := New(sock)
+	rq, rerr := config.ResolveQueues(config.QueuesConfig{})
+	_ = rq
+	_ = rerr
+	defs2, _ := config.ResolveQueues(func() config.QueuesConfig {
+		qc := config.QueuesConfig{}
+		for k, v := range defs {
+			qc[k] = config.QueueConfig{MaxParallel: v}
+		}
+		return qc
+	}())
+	d.SetQueues(defs2)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
 	waitForSocket(t, sock, 2*time.Second)
 	return sock, func() {
 		cancel()

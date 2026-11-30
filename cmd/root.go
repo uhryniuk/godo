@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -97,6 +98,11 @@ Pass --name (or -n) before the command to label the job; afterwards
 			fmt.Fprintln(os.Stderr, "godo:", err)
 			os.Exit(1)
 		}
+		queue, priority, args, err := consumeLeadingQueue(args)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "godo:", err)
+			os.Exit(1)
+		}
 		if len(args) == 0 {
 			fmt.Fprintln(os.Stderr, "godo: --name requires a command after it")
 			os.Exit(1)
@@ -131,6 +137,8 @@ Pass --name (or -n) before the command to label the job; afterwards
 			Args:        args[1:],
 			Name:        name,
 			EnvSnapshot: buildEnvSnapshot(),
+			Queue:       queue,
+			Priority:    priority,
 		}
 		client := proto.NewClient(sock)
 		resp, err := client.Run(ctx, req)
@@ -266,4 +274,49 @@ func Execute() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// consumeLeadingQueue strips optional --queue/-q and --priority flags
+// (space-separated or =-joined values) from the head of args, mirroring
+// consumeLeadingName: only leading tokens are consumed, so the child
+// command still receives its own --queue verbatim.
+func consumeLeadingQueue(args []string) (string, int, []string, error) {
+	var (
+		queue    string
+		priority int
+	)
+	for len(args) > 0 {
+		tok := args[0]
+		switch {
+		case tok == "--queue" || tok == "-q":
+			if len(args) < 2 {
+				return "", 0, nil, fmt.Errorf("--queue requires a value")
+			}
+			queue = args[1]
+			args = args[2:]
+		case strings.HasPrefix(tok, "--queue="):
+			queue = strings.TrimPrefix(tok, "--queue=")
+			args = args[1:]
+		case tok == "--priority":
+			if len(args) < 2 {
+				return "", 0, nil, fmt.Errorf("--priority requires a number")
+			}
+			n, err := strconv.Atoi(args[1])
+			if err != nil {
+				return "", 0, nil, fmt.Errorf("--priority: %v", err)
+			}
+			priority = n
+			args = args[2:]
+		case strings.HasPrefix(tok, "--priority="):
+			n, err := strconv.Atoi(strings.TrimPrefix(tok, "--priority="))
+			if err != nil {
+				return "", 0, nil, fmt.Errorf("--priority: %v", err)
+			}
+			priority = n
+			args = args[1:]
+		default:
+			return queue, priority, args, nil
+		}
+	}
+	return queue, priority, args, nil
 }
