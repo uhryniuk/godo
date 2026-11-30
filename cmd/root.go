@@ -93,15 +93,34 @@ Pass --name (or -n) before the command to label the job; afterwards
 			return
 		}
 
-		name, args, err := consumeLeadingName(args)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "godo:", err)
-			os.Exit(1)
-		}
-		queue, priority, args, err := consumeLeadingQueue(args)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "godo:", err)
-			os.Exit(1)
+		// Leading flags may interleave (--queue x --name y -- cmd):
+		// keep consuming until neither parser bites, then the first
+		// remaining token is the command.
+		name := ""
+		queue := ""
+		priority := 0
+		for {
+			before := len(args)
+			if n, rest, err := consumeLeadingName(args); err != nil {
+				fmt.Fprintln(os.Stderr, "godo:", err)
+				os.Exit(1)
+			} else if n != "" {
+				name = n
+				args = rest
+			}
+			if q, p, rest, err := consumeLeadingQueue(args); err != nil {
+				fmt.Fprintln(os.Stderr, "godo:", err)
+				os.Exit(1)
+			} else {
+				if q != "" {
+					queue = q
+				}
+				priority = p
+				args = rest
+			}
+			if len(args) == before {
+				break
+			}
 		}
 		if len(args) == 0 {
 			fmt.Fprintln(os.Stderr, "godo: --name requires a command after it")
