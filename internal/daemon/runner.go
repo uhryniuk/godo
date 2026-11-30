@@ -255,6 +255,15 @@ func (r *Runner) Start(j *job.Job) error {
 		}
 	}
 
+	if j.IOnice != "" {
+		// Linux ioprio_set (#63); no-op outside Linux. Never fatal —
+		// same posture as setpriority above. Children inherit the
+		// leader's ioprio, so the whole tree is covered.
+		if err := applyIOnice(pid, j.IOnice); err != nil {
+			slog.Warn("ionice failed", "pid", pid, "ionice", j.IOnice, "err", err)
+		}
+	}
+
 	mux := NewMultiplexer(64)
 	// output.log is the mux's SYNCHRONOUS durable sink (#2, revised by
 	// the handoff fix): Write returning means the bytes are in the file —
