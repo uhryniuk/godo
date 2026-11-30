@@ -132,6 +132,15 @@ func (r *Runner) SetLogRotation(rc config.ResolvedLogConfig) {
 	r.logRotation = rc
 }
 
+// IsShuttingDown reports whether CancelAllRestarts has run — the queue
+// scheduler gates admission on it (#64) so a draining line never spawns
+// children into a dying daemon.
+func (r *Runner) IsShuttingDown() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.shuttingDown
+}
+
 func (r *Runner) WasStopped(hash string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()

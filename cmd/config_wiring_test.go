@@ -39,6 +39,12 @@ max_mb = 50
 max_files = 3
 compress = true
 
+[queues.builds]
+max_parallel = 2
+
+[queues.deploys]
+max_parallel = 1
+
 `
 	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -67,5 +73,11 @@ compress = true
 	}
 	if cfg.Log.MaxMB != 50 || cfg.Log.MaxFiles != 3 || !cfg.Log.Compress {
 		t.Errorf("[log] rotation knobs: %+v", cfg.Log)
+	}
+	if len(cfg.Queues) != 2 {
+		t.Fatalf("[queues]: want 2 defs, got %+v", cfg.Queues)
+	}
+	if cfg.Queues["builds"].MaxParallel != 2 || cfg.Queues["deploys"].MaxParallel != 1 {
+		t.Errorf("[queues] knobs: %+v", cfg.Queues)
 	}
 }

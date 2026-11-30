@@ -23,6 +23,7 @@ type State string
 
 const (
 	Pending   State = "pending"
+	Queued    State = "queued"
 	Running   State = "running"
 	Paused    State = "paused"
 	Completed State = "completed"
@@ -33,14 +34,17 @@ const (
 // CanTransition reports whether moving from s to next is a legal step in
 // the lifecycle.
 //
-//	Pending                       -> Running, Cancelled
+//	Pending                       -> Queued, Running, Cancelled
+//	Queued                        -> Pending (queue admission pre-step), Cancelled
 //	Running                       -> Paused, Completed, Failed, Cancelled
 //	Paused                        -> Running, Cancelled
 //	Completed, Failed, Cancelled  -> Pending  (restart, manual or by policy)
 func (s State) CanTransition(next State) bool {
 	switch s {
 	case Pending:
-		return next == Running || next == Cancelled
+		return next == Queued || next == Running || next == Cancelled
+	case Queued:
+		return next == Pending || next == Cancelled
 	case Running:
 		return next == Paused || next == Completed || next == Failed || next == Cancelled
 	case Paused:
@@ -152,6 +156,20 @@ type Job struct {
 	// v2 hooks. Always empty in v1.
 	PipedFrom []string `json:"piped_from,omitempty"`
 	PipedTo   []string `json:"piped_to,omitempty"`
+
+	// Queue membership (#64). Empty = no queue: the job starts
+	// immediately as today (opt-in semantics — absent config is
+	// byte-for-byte v1.7 behavior).
+	Queue string `json:"queue,omitempty"`
+	// Priority escapes FIFO within the queue: HIGHER runs first
+	// (pueue convention). 0 = default. Only meaningful with Queue.
+	Priority int `json:"priority,omitempty"`
+	// QueueSeq is the scheduler's enqueue sequence — FIFO tiebreaker
+	// for equal priorities. Assigned at submit, persisted so a daemon
+	// restart restores the line in order.
+	QueueSeq int64 `json:"queue_seq,omitempty"`
+	// QueuedAt records when the job entered the waiting line.
+	QueuedAt time.Time `json:"queued_at,omitempty"`
 }
 
 // New creates a Pending Job with a fresh hash and the conventional LogDir.
@@ -235,6 +253,8 @@ func WithRestart(p RestartPolicy) Option { return func(j *Job) { j.Restart = p }
 
 // WithRunAfter schedules the job's first start (#14).
 func WithRunAfter(t time.Time) Option    { return func(j *Job) { j.RunAfter = t } }
+func WithQueue(q string) Option          { return func(j *Job) { j.Queue = q } }
+func WithPriority(p int) Option          { return func(j *Job) { j.Priority = p } }
 func WithCron(schedule string) Option    { return func(j *Job) { j.CronSchedule = schedule } }
 func WithServiceFile(path string) Option { return func(j *Job) { j.ServiceFile = path } }
 func WithLogDir(dir string) Option       { return func(j *Job) { j.LogDir = dir } }
