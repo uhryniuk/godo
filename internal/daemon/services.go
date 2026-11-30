@@ -175,6 +175,7 @@ func (d *Daemon) startServiceJob(spec *service.Spec) error {
 			j.Env = spec.Env
 			j.Nice = spec.Nice
 			j.IOnice = spec.IOnice
+			j.Queue = spec.Queue
 			if spec.Restart != "" {
 				j.Restart = job.RestartPolicy(spec.Restart)
 			}
@@ -209,6 +210,26 @@ func (d *Daemon) startServiceJob(spec *service.Spec) error {
 			return nil
 		}
 		_ = d.registry.Update(jobToStart.Hash, func(j *job.Job) { j.BlockedOn = "" })
+	}
+
+	// Queue participation (#64): services submit into their queue like
+	// any other job. Cron fires funnel through here, so a cron'd service
+	// with max_parallel=1 skips ticks instead of stacking concurrent
+	// runs. Unknown queue = hard error at start (spec typo protection).
+	if spec.Queue != "" {
+		if _, defined := d.queues.LookupDef(spec.Queue); !defined {
+			if !found {
+				d.registry.Remove(jobToStart.Hash)
+			}
+			return fmt.Errorf("queue %q is not defined in config.toml [queues]", spec.Queue)
+		}
+		if _, err := d.queues.Submit(jobToStart); err != nil {
+			if !found {
+				d.registry.Remove(jobToStart.Hash)
+			}
+			return fmt.Errorf("queue submit: %w", err)
+		}
+		return nil
 	}
 
 	if err := d.runner.Start(jobToStart); err != nil {
