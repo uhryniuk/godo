@@ -44,3 +44,31 @@ changelog:
       - '^ci(\(.+\))?:'
       - Merge pull request
       - Merge branch
+
+# Homebrew tap (#61): NOT automated here. goreleaser's `brews:` block
+# pushes to uhryniuk/homebrew-tap, and GITHUB_TOKEN cannot push to
+# another repo — it would need HOMEBREW_TAP_GITHUB_TOKEN (PAT with
+# contents:write on the tap), which would fail the whole release job
+# until the operator creates it. Instead: scripts/update-tap.sh renders
+# the formula from the release assets and pushes with local gh auth.
+# To automate later, uncomment and provide the PAT:
+# brews:
+#   - name: godo
+#     repository:
+#       owner: uhryniuk
+#       name: homebrew-tap
+#       token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+#     directory: Formula
+#     homepage: "https://github.com/uhryniuk/godo"
+#     description: "Process supervisor for agents and humans"
+#     license: "MIT"
+#     install: |
+#       bin.install "godo"
+#       bash_output = Utils.safe_popen_read("#{bin}/godo", "completion", "bash")
+#       (bash/"godo").write bash_output
+#       zsh_output = Utils.safe_popen_read("#{bin}/godo", "completion", "zsh")
+#       (zsh/"_godo").write zsh_output
+#       fish_output = Utils.safe_popen_read("#{bin}/godo", "completion", "fish")
+#       (fish/"godo.fish").write fish_output
+#     test: |
+#       system "#{bin}/godo", "--version"
