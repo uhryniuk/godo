@@ -10,6 +10,18 @@ A small CLI for running and managing long-lived background processes — like `p
 
 ## Install
 
+**Shell completions** (installed automatically by the brew formula; manually otherwise):
+
+```sh
+godo completion zsh   # also: bash, fish, powershell — pipe into your rc
+```
+
+**Homebrew** (prebuilt binaries + shell completions installed):
+
+```sh
+brew install uhryniuk/tap/godo
+```
+
 **One-liner** (Go 1.25+ required):
 
 ```sh
