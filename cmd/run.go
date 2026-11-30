@@ -24,6 +24,8 @@ var (
 	runRestart    string
 	runEnvDaemon  bool
 	runDelay      string
+	runQueue      string
+	runPriority   int
 	runAt         string
 )
 
@@ -83,6 +85,8 @@ Use '--' to separate godo flags from the child command:
 			Nice:       runNice,
 			Restart:    runRestart,
 			RunAfter:   runAfter,
+			Queue:      runQueue,
+			Priority:   runPriority,
 		}
 		if !runEnvDaemon {
 			req.EnvSnapshot = buildEnvSnapshot()
@@ -142,5 +146,7 @@ func init() {
 	runCmd.Flags().StringVar(&runRestart, "restart", "", "Restart policy: no | on-failure | always")
 	runCmd.Flags().BoolVar(&runEnvDaemon, "env-daemon", false, "use the daemon's environment instead of copying this shell's")
 	runCmd.Flags().StringVar(&runDelay, "delay", "", "schedule the first start (duration: 30m, 1h30m)")
+	runCmd.Flags().StringVar(&runQueue, "queue", "", "submit into a named queue ([queues.NAME] in config.toml)")
+	runCmd.Flags().IntVar(&runPriority, "priority", 0, "queue priority: higher runs first (default 0, FIFO within equal priority)")
 	runCmd.Flags().StringVar(&runAt, "at", "", "schedule the first start (HH:MM today/tomorrow, or RFC3339)")
 }

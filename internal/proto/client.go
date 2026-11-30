@@ -478,3 +478,32 @@ func (c *Client) Reachable(timeout time.Duration) bool {
 	}
 	return false
 }
+
+// QueueList reports per-queue scheduler state (#64).
+func (c *Client) QueueList(ctx context.Context) (*QueueListResponse, error) {
+	var out QueueListResponse
+	if err := c.callTyped(ctx, Request{Op: OpQueueList}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// QueuePause stops draining a queue; waiting jobs stay parked (#64).
+func (c *Client) QueuePause(ctx context.Context, name string) (*QueueOpResponse, error) {
+	body, _ := json.Marshal(QueueNameRequest{Name: name})
+	var out QueueOpResponse
+	if err := c.callTyped(ctx, Request{Op: OpQueuePause, Body: body}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// QueueResume restarts draining and fills freed slots (#64).
+func (c *Client) QueueResume(ctx context.Context, name string) (*QueueOpResponse, error) {
+	body, _ := json.Marshal(QueueNameRequest{Name: name})
+	var out QueueOpResponse
+	if err := c.callTyped(ctx, Request{Op: OpQueueResume, Body: body}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}

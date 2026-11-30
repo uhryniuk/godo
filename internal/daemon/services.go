@@ -86,28 +86,6 @@ func (d *Daemon) loadServicesOnBoot() []*service.Spec {
 func (d *Daemon) reconcileBootedJobs() {
 	now := time.Now()
 
-	// Queued jobs (#64): rebuild the waiting lines in persisted order.
-	// Jobs whose queue vanished from config are admitted immediately
-	// (fail open toward running — never silently held by dead config).
-	var admitNow []string
-	for _, snap := range d.registry.Snapshot() {
-		if snap.State == job.Queued {
-			if _, defined := d.queues.LookupDef(snap.Queue); !defined {
-				admitNow = append(admitNow, snap.Hash)
-			}
-		}
-	}
-	_ = d.queues.Restore(d.registry.Snapshot()) // defined-queue jobs re-parked + drain attempted
-	for _, hash := range admitNow {
-		if j, err := d.registry.GetCopy(hash); err == nil {
-			j.State = job.Pending
-			if err := d.runner.Start(&j); err != nil {
-				slog.Warn("boot: failed to admit queued job from vanished queue",
-					"id", j.ShortID(), "err", err)
-			}
-		}
-	}
-
 	for _, snap := range d.registry.Snapshot() {
 		if snap.State == job.Pending && !snap.RunAfter.IsZero() {
 			// Scheduled start survived a daemon restart (#14): past-due
@@ -131,6 +109,31 @@ func (d *Daemon) reconcileBootedJobs() {
 				j.ExitedAt = now
 			}
 		})
+	}
+
+	// Queued jobs (#64): rebuild waiting lines AFTER the orphan reap —
+	// a job the scheduler admits during restore is a LIVE process the
+	// runner owns; reaping after admission would mark it Failed. Drain
+	// here also frees the slots of jobs the reap just failed.
+	// Jobs whose queue vanished from config are admitted immediately
+	// (fail open toward running — never silently held by dead config).
+	var admitNow []string
+	for _, snap := range d.registry.Snapshot() {
+		if snap.State == job.Queued {
+			if _, defined := d.queues.LookupDef(snap.Queue); !defined {
+				admitNow = append(admitNow, snap.Hash)
+			}
+		}
+	}
+	_ = d.queues.Restore(d.registry.Snapshot())
+	for _, hash := range admitNow {
+		if j, err := d.registry.GetCopy(hash); err == nil {
+			j.State = job.Pending
+			if err := d.runner.Start(&j); err != nil {
+				slog.Warn("boot: failed to admit queued job from vanished queue",
+					"id", j.ShortID(), "err", err)
+			}
+		}
 	}
 }
 

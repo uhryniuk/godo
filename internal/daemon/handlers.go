@@ -43,6 +43,12 @@ func (d *Daemon) dispatch(req proto.Request) proto.Response {
 		return d.handleRemove(req)
 	case proto.OpPause:
 		return d.handlePause(req)
+	case proto.OpQueueList:
+		return d.handleQueueList()
+	case proto.OpQueuePause:
+		return d.handleQueuePauseResume(req, true)
+	case proto.OpQueueResume:
+		return d.handleQueuePauseResume(req, false)
 	case proto.OpResume:
 		return d.handleResume(req)
 	case proto.OpLogs:
@@ -392,6 +398,18 @@ func (d *Daemon) handleStop(req proto.Request) proto.Response {
 	j, errResp := d.resolveTarget(req)
 	if errResp != nil {
 		return *errResp
+	}
+	// Queued job (#64): no process exists — cancel the line entry.
+	if j.State == job.Queued {
+		d.queues.Remove(j.Hash, j.Queue)
+		if err := d.registry.Update(j.Hash, func(jj *job.Job) {
+			jj.State = job.Cancelled
+			jj.ExitedAt = time.Now()
+		}); err != nil {
+			return errf("cancel queued: %v", err)
+		}
+		snap, _ := d.registry.GetCopy(j.Hash)
+		return ok(proto.StopResponse{Job: snap})
 	}
 	if err := d.runner.Stop(j.Hash); err != nil {
 		return errf("stop: %v", err)
@@ -1060,4 +1078,41 @@ func (fw frameWriter) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+// handleQueueList reports per-queue scheduler state (#64).
+func (d *Daemon) handleQueueList() proto.Response {
+	infos := d.queues.List()
+	out := make([]proto.QueueInfo, 0, len(infos))
+	for _, qi := range infos {
+		out = append(out, proto.QueueInfo{
+			Name:        qi.Name,
+			MaxParallel: qi.MaxParallel,
+			Running:     qi.Running,
+			Waiting:     qi.Waiting,
+			Paused:      qi.Paused,
+		})
+	}
+	return ok(proto.QueueListResponse{Queues: out})
+}
+
+// handleQueuePauseResume pauses/resumes a queue's draining (#64).
+func (d *Daemon) handleQueuePauseResume(req proto.Request, pause bool) proto.Response {
+	var body proto.QueueNameRequest
+	if err := json.Unmarshal(req.Body, &body); err != nil {
+		return errf("decode queue name: %v", err)
+	}
+	if body.Name == "" {
+		return errf("queue name is required")
+	}
+	if mp, defined := d.queues.LookupDef(body.Name); !defined {
+		return errf("queue %q is not defined in config.toml [queues]", body.Name)
+	} else if pause {
+		d.queues.Pause(body.Name)
+		slog.Info("queue paused", "queue", body.Name, "max_parallel", mp)
+	} else {
+		d.queues.Resume(body.Name)
+		slog.Info("queue resumed", "queue", body.Name, "max_parallel", mp)
+	}
+	return ok(proto.QueueOpResponse{Name: body.Name, Paused: pause})
 }
