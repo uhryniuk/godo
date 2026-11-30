@@ -9,20 +9,7 @@ import (
 	"net"
 	"os"
 	"time"
-
-	"github.com/spf13/cobra"
 )
-
-var shutdownCmd = &cobra.Command{
-	Use:   "shutdown",
-	Short: "Stop the supervisor daemon (and every job it owns)",
-	Args:  cobra.NoArgs,
-	Run: func(cmd *cobra.Command, args []string) {
-		fmt.Fprintln(os.Stderr, "godo: 'shutdown' is deprecated — use 'godo daemon shutdown'")
-		runShutdown()
-	},
-	Hidden: true,
-}
 
 // runShutdown stops the daemon (shared by `godo daemon shutdown` and the
 // deprecated shutdown alias). No auto-spawn: nothing running = nothing

@@ -10,8 +10,6 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/spf13/cobra"
-
 	"github.com/uhryniuk/godo/internal/service"
 )
 
@@ -21,18 +19,6 @@ func runServicesList() {
 	config.InitConfig()
 	rows := gatherServiceRows(config.GetServiceDir())
 	renderServicesTable(os.Stdout, rows)
-}
-
-var servicesCmd = &cobra.Command{
-	Use:     "services",
-	Aliases: []string{"svc", "svcs"},
-	Short:   "Deprecated — use 'godo service ls'",
-	Args:    cobra.NoArgs,
-	Run: func(cmd *cobra.Command, args []string) {
-		fmt.Fprintln(os.Stderr, "godo: 'services' is deprecated — use 'godo service ls'")
-		runServicesList()
-	},
-	Hidden: true,
 }
 
 type serviceRow struct {

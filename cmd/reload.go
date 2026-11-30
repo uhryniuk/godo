@@ -6,20 +6,7 @@ import (
 	"github.com/uhryniuk/godo/internal/config"
 	"os"
 	"time"
-
-	"github.com/spf13/cobra"
 )
-
-var reloadCmd = &cobra.Command{
-	Use:    "reload",
-	Short:  "Deprecated — use 'godo service reload'",
-	Args:   cobra.NoArgs,
-	Hidden: true,
-	Run: func(cmd *cobra.Command, args []string) {
-		fmt.Fprintln(os.Stderr, "godo: 'reload' is deprecated — use 'godo service reload'")
-		runReload()
-	},
-}
 
 // runReload rescans the services dir and applies the diff (shared by
 // `godo service reload` and the deprecated reload alias).

@@ -7,25 +7,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-
-	"github.com/spf13/cobra"
 )
 
 var (
 	forceTemplate  bool
 	noEditTemplate bool
 )
-
-var templateCmd = &cobra.Command{
-	Use:   "template <name>",
-	Short: "Scaffold a new service file in ~/.godo/services/ and open it in $EDITOR",
-	Args:  cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
-		fmt.Fprintln(os.Stderr, "godo: 'template' is deprecated — use 'godo service new'")
-		runTemplate(args[0])
-	},
-	Hidden: true,
-}
 
 // runTemplate scaffolds a service file (shared by `godo service new` and
 // the deprecated template alias).
@@ -54,11 +41,6 @@ func runTemplate(name string) {
 
 	fmt.Printf("wrote %s\n", path)
 	fmt.Println("run 'godo service reload' to register it")
-}
-
-func init() {
-	templateCmd.Flags().BoolVarP(&forceTemplate, "force", "f", false, "overwrite an existing service file")
-	templateCmd.Flags().BoolVar(&noEditTemplate, "no-edit", false, "skip launching the editor after writing the file")
 }
 
 const templateBody = `# godo service file — edit, then activate with: godo service reload

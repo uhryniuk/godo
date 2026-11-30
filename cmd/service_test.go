@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,18 +9,6 @@ import (
 
 // captureStderr runs fn with os.Stderr redirected, returning what was
 // written (used to assert deprecation notices; #13 PR B).
-func captureStderr(t *testing.T, fn func()) string {
-	t.Helper()
-	old := os.Stderr
-	r, w, _ := os.Pipe()
-	os.Stderr = w
-	fn()
-	w.Close()
-	os.Stderr = old
-	var buf bytes.Buffer
-	_, _ = buf.ReadFrom(r)
-	return buf.String()
-}
 
 // TestServiceNewScaffold: `godo service new NAME --no-edit` writes a
 // scaffold into the (HOME-derived) services dir and the output uses the
@@ -50,37 +37,14 @@ func TestServiceNewScaffold(t *testing.T) {
 	}
 }
 
-// TestDeprecatedNotices: legacy commands are hidden and print a notice
-// pointing at their replacement (#13 PR B). Daemon-free commands only —
-// load/reload share the same notice mechanism.
-func TestDeprecatedNotices(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-
-	t.Run("services", func(t *testing.T) {
-		if servicesCmd.Hidden != true {
-			t.Error("deprecated aliases must be hidden from help")
+// TestDeprecatedRemoved (#68, v2.0): the RFC #13 migration contract is
+// complete — both surfaces shipped, notices shipped, now the aliases
+// are GONE. The names must not resolve to any command.
+func TestDeprecatedRemoved(t *testing.T) {
+	for _, name := range []string{"services", "template", "load", "reload", "shutdown", "upgrade"} {
+		cmd, _, err := rootCmd.Find([]string{name})
+		if err == nil && cmd != nil && cmd.Name() == name {
+			t.Errorf("deprecated alias %q still resolves — RFC #13 removal leaked", name)
 		}
-		out := captureStderr(t, func() { servicesCmd.Run(servicesCmd, nil) })
-		if !strings.Contains(out, "'services' is deprecated") ||
-			!strings.Contains(out, "godo service ls") {
-			t.Errorf("notice wrong: %q", out)
-		}
-	})
-
-	t.Run("template", func(t *testing.T) {
-		if templateCmd.Hidden != true {
-			t.Error("deprecated aliases must be hidden from help")
-		}
-		_ = templateCmd.Flags().Set("no-edit", "true")
-		devnull, _ := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-		oldOut := os.Stdout
-		os.Stdout = devnull
-		t.Cleanup(func() { os.Stdout = oldOut })
-		out := captureStderr(t, func() { templateCmd.Run(templateCmd, []string{"docv"}) })
-		if !strings.Contains(out, "'template' is deprecated") ||
-			!strings.Contains(out, "godo service new") {
-			t.Errorf("notice wrong: %q", out)
-		}
-	})
+	}
 }

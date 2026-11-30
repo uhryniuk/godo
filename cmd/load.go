@@ -5,20 +5,7 @@ import (
 	"fmt"
 	"os"
 	"time"
-
-	"github.com/spf13/cobra"
 )
-
-var loadCmd = &cobra.Command{
-	Use:   "load <file.toml>",
-	Short: "Import a TOML service file into ~/.godo/services and register it",
-	Args:  cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
-		fmt.Fprintln(os.Stderr, "godo: 'load' is deprecated — use 'godo service add'")
-		runLoad(args[0])
-	},
-	Hidden: true,
-}
 
 // runLoad installs a service file (shared by `godo service add` and the
 // deprecated load alias).

@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
-
 	"github.com/uhryniuk/godo/internal/buildinfo"
 	"github.com/uhryniuk/godo/internal/job"
 	"github.com/uhryniuk/godo/internal/proto"
@@ -24,25 +22,6 @@ var (
 	upgradeForce bool
 	upgradeLive  bool
 )
-
-var upgradeCmd = &cobra.Command{
-	Use:   "upgrade",
-	Short: "Stop the running supervisor so the next 'godo' command spawns the new binary",
-	Long: `upgrade is the binary-swap flow. The running supervisor process is the
-old binary until it dies, so any new CLI features won't take effect until
-it's restarted. This command lists currently running jobs (which will be
-killed), confirms with you, then issues a clean shutdown. The next 'godo'
-invocation auto-spawns the new binary.
-
-If the running daemon's build matches the CLI's, upgrade reports nothing
-to do and exits — pass --force to shut it down anyway.`,
-	Args: cobra.NoArgs,
-	Run: func(cmd *cobra.Command, args []string) {
-		fmt.Fprintln(os.Stderr, "godo: 'upgrade' is deprecated — use 'godo daemon upgrade'")
-		runUpgrade()
-	},
-	Hidden: true,
-}
 
 // runUpgrade is the binary-swap flow (shared by `godo daemon upgrade`
 // and the deprecated upgrade alias).
@@ -145,11 +124,6 @@ func runUpgrade() {
 	fmt.Fprintln(os.Stderr, "godo: daemon still reachable after 5s — shutdown may be hung")
 	os.Exit(1)
 
-}
-
-func init() {
-	upgradeCmd.Flags().BoolVar(&upgradeYes, "yes", false, "skip the interactive confirmation")
-	upgradeCmd.Flags().BoolVar(&upgradeForce, "force", false, "shut down even if CLI and daemon report the same build")
 }
 
 func confirm(prompt string) bool {
