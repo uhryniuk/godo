@@ -2,6 +2,10 @@ package proto
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,16 +19,88 @@ import (
 // Client is a thin wrapper that opens a fresh Unix-socket connection per Call.
 type Client struct {
 	SocketPath string
+
+	// Remote transport (#66): when set, Dial uses TLS + auth instead of
+	// the unix socket. Everything above Dial is transport-agnostic
+	// (length-prefixed frames over any io.ReadWriteCloser).
+	remote *RemoteDial
 }
 
 func NewClient(socketPath string) *Client {
 	return &Client{SocketPath: socketPath}
 }
 
-// Dial opens a Unix-socket connection to the daemon. The caller owns Close.
+// RemoteDial carries the TLS dial parameters for a named remote (#66).
+type RemoteDial struct {
+	Address     string
+	Secret      string
+	Fingerprint string // expected SHA256 of the server cert (hex, no colons); empty = pin on first connect (returned via PinnedFingerprint)
+	// PinnedFingerprint is written back by Dial on first connect (TOFU).
+	PinnedFingerprint string
+}
+
+// NewRemoteClient returns a Client speaking TLS to a remote daemon (#66).
+func NewRemoteClient(rd *RemoteDial) *Client {
+	return &Client{remote: rd}
+}
+
+// Dial opens a connection to the daemon: unix socket (local) or TLS +
+// shared-secret auth (remote). The caller owns Close.
 func (c *Client) Dial(ctx context.Context) (net.Conn, error) {
+	if c.remote == nil {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", c.SocketPath)
+	}
+	return c.dialRemote(ctx)
+}
+
+// dialRemote: TLS (self-signed server; pin-or-TOFU), then the first
+// frame must be an Auth request carrying the shared secret. The server
+// rejects anything else, so a connection without the secret is useless.
+func (c *Client) dialRemote(ctx context.Context) (net.Conn, error) {
+	rd := c.remote
 	var d net.Dialer
-	return d.DialContext(ctx, "unix", c.SocketPath)
+	tlsDialer := &tls.Dialer{
+		NetDialer: &d,
+		Config: &tls.Config{
+			InsecureSkipVerify: true, // self-signed; pinning is below
+			VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+				if len(rawCerts) == 0 {
+					return fmt.Errorf("remote: server sent no certificate")
+				}
+				sum := sha256.Sum256(rawCerts[0])
+				fp := hex.EncodeToString(sum[:])
+				if rd.Fingerprint == "" {
+					rd.PinnedFingerprint = fp // TOFU: caller persists
+					return nil
+				}
+				if !strings.EqualFold(fp, rd.Fingerprint) {
+					return fmt.Errorf("remote: CERT MISMATCH — server fingerprint %s != pinned %s (possible MITM; update the fingerprint only if you re-trusted the daemon)", fp, rd.Fingerprint)
+				}
+				return nil
+			},
+		},
+	}
+	conn, err := tlsDialer.DialContext(ctx, "tcp", rd.Address)
+	if err != nil {
+		return nil, err
+	}
+	// Auth handshake: first frame on every connection.
+	auth, _ := json.Marshal(AuthRequest{Secret: rd.Secret})
+	if err := WriteFrame(conn, Request{Op: OpAuth, Body: auth}); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	var resp Response
+	if err := ReadFrame(conn, &resp); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	if !resp.OK {
+		_ = conn.Close()
+		return nil, fmt.Errorf("remote auth failed: %s", resp.Error)
+	}
+	return conn, nil
 }
 
 // Call performs one request/response round-trip on a fresh connection.

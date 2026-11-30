@@ -4,15 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/uhryniuk/godo/internal/config"
 	"io"
 	"net"
 	"os"
 	"time"
 
 	"github.com/spf13/cobra"
-
-	"github.com/uhryniuk/godo/internal/config"
-	"github.com/uhryniuk/godo/internal/proto"
 )
 
 var shutdownCmd = &cobra.Command{
@@ -31,9 +29,13 @@ var shutdownCmd = &cobra.Command{
 // to shut down.
 func runShutdown() {
 	config.InitConfig()
-	sock := config.GetSocketPath()
+	c, cerr := targetClient()
+	if cerr != nil {
+		fmt.Fprintln(os.Stderr, "godo:", cerr)
+		os.Exit(1)
+	}
 
-	client := proto.NewClient(sock)
+	client := c
 	if !client.Reachable(time.Second) {
 		fmt.Println("(daemon not running)")
 		return

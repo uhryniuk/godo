@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/uhryniuk/godo/internal/config"
 	"os"
 	"strings"
 	"text/tabwriter"
@@ -11,10 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/uhryniuk/godo/internal/autospawn"
-	"github.com/uhryniuk/godo/internal/config"
 	"github.com/uhryniuk/godo/internal/job"
-	"github.com/uhryniuk/godo/internal/proto"
 )
 
 var (
@@ -35,17 +33,16 @@ var listCmd = &cobra.Command{
 		}
 
 		config.InitConfig()
-		sock := config.GetSocketPath()
+		c, cerr := targetClient()
+		if cerr != nil {
+			fmt.Fprintln(os.Stderr, "godo:", cerr)
+			os.Exit(1)
+		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		if err := autospawn.EnsureRunning(ctx, sock, autospawn.SpawnSupervisor); err != nil {
-			fmt.Fprintln(os.Stderr, "godo:", err)
-			os.Exit(1)
-		}
-
-		resp, err := proto.NewClient(sock).List(ctx)
+		resp, err := c.List(ctx)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "godo:", err)
 			os.Exit(1)

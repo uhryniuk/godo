@@ -3,14 +3,11 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"github.com/uhryniuk/godo/internal/config"
 	"os"
 	"time"
 
 	"github.com/spf13/cobra"
-
-	"github.com/uhryniuk/godo/internal/autospawn"
-	"github.com/uhryniuk/godo/internal/config"
-	"github.com/uhryniuk/godo/internal/proto"
 )
 
 var reloadCmd = &cobra.Command{
@@ -28,14 +25,14 @@ var reloadCmd = &cobra.Command{
 // `godo service reload` and the deprecated reload alias).
 func runReload() {
 	config.InitConfig()
-	sock := config.GetSocketPath()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := autospawn.EnsureRunning(ctx, sock, autospawn.SpawnSupervisor); err != nil {
-		fmt.Fprintln(os.Stderr, "godo:", err)
+	c2, cerr := targetClient()
+	if cerr != nil {
+		fmt.Fprintln(os.Stderr, "godo:", cerr)
 		os.Exit(1)
 	}
-	resp, err := proto.NewClient(sock).ReloadServices(ctx)
+	resp, err := c2.ReloadServices(ctx)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "godo:", err)
 		os.Exit(1)

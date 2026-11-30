@@ -4,14 +4,13 @@ import (
 	"bytes"
 	"embed"
 	"fmt"
+	"github.com/uhryniuk/godo/internal/config"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
-
-	"github.com/uhryniuk/godo/internal/config"
 )
 
 // `godo man` — markdown docs for humans AND agents (#71 design: llms.txt /

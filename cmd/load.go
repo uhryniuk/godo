@@ -7,10 +7,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-
-	"github.com/uhryniuk/godo/internal/autospawn"
-	"github.com/uhryniuk/godo/internal/config"
-	"github.com/uhryniuk/godo/internal/proto"
 )
 
 var loadCmd = &cobra.Command{
@@ -27,15 +23,14 @@ var loadCmd = &cobra.Command{
 // runLoad installs a service file (shared by `godo service add` and the
 // deprecated load alias).
 func runLoad(file string) {
-	config.InitConfig()
-	sock := config.GetSocketPath()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := autospawn.EnsureRunning(ctx, sock, autospawn.SpawnSupervisor); err != nil {
-		fmt.Fprintln(os.Stderr, "godo:", err)
+	c, cerr := targetClient()
+	if cerr != nil {
+		fmt.Fprintln(os.Stderr, "godo:", cerr)
 		os.Exit(1)
 	}
-	resp, err := proto.NewClient(sock).LoadService(ctx, file)
+	resp, err := c.LoadService(ctx, file)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "godo:", err)
 		os.Exit(1)

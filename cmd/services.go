@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"github.com/uhryniuk/godo/internal/config"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/uhryniuk/godo/internal/config"
 	"github.com/uhryniuk/godo/internal/service"
 )
 

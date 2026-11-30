@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"github.com/uhryniuk/godo/internal/config"
 	"os"
 	"regexp"
 	"strconv"
@@ -11,8 +12,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/uhryniuk/godo/internal/autospawn"
-	"github.com/uhryniuk/godo/internal/config"
 	"github.com/uhryniuk/godo/internal/job"
 	"github.com/uhryniuk/godo/internal/proto"
 )
@@ -58,14 +57,14 @@ it to listen":
 		}
 
 		config.InitConfig()
-		sock := config.GetSocketPath()
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		if err := autospawn.EnsureRunning(ctx, sock, autospawn.SpawnSupervisor); err != nil {
-			fmt.Fprintln(os.Stderr, "godo:", err)
+		c, cerr := targetClient()
+		if cerr != nil {
+			fmt.Fprintln(os.Stderr, "godo:", cerr)
 			os.Exit(1)
 		}
-		client := proto.NewClient(sock)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		client := c
 
 		list, err := client.List(ctx)
 		if err != nil {

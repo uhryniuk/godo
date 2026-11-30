@@ -19,6 +19,7 @@ const (
 	OpRemove         Op = "Remove"
 	OpPause          Op = "Pause"
 	OpQueueList      Op = "QueueList"
+	OpAuth           Op = "Auth"
 	OpPipe           Op = "Pipe"
 	OpUnpipe         Op = "Unpipe"
 	OpQueuePause     Op = "QueuePause"
@@ -88,6 +89,13 @@ type RunRequest struct {
 // RunResponse is the body of an OpRun reply.
 type RunResponse struct {
 	Job job.Job `json:"job"`
+}
+
+// AuthRequest is the first frame on every remote connection (#66):
+// shared-secret auth over TLS. The server rejects all other ops until
+// this succeeds on that connection.
+type AuthRequest struct {
+	Secret string `json:"secret"`
 }
 
 // PipeRequest targets OpPipe/OpUnpipe (#65). From/To are job targets

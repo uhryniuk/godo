@@ -9,8 +9,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/uhryniuk/godo/internal/autospawn"
-	"github.com/uhryniuk/godo/internal/config"
 	"github.com/uhryniuk/godo/internal/proto"
 )
 
@@ -38,15 +36,14 @@ var queueLsCmd = &cobra.Command{
 	Short:   "Show per-queue state",
 	Args:    cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		config.InitConfig()
-		sock := config.GetSocketPath()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := autospawn.EnsureRunning(ctx, sock, autospawn.SpawnSupervisor); err != nil {
+		c, err := targetClient()
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "godo:", err)
 			os.Exit(1)
 		}
-		c := proto.NewClient(sock)
+
 		resp, err := c.QueueList(ctx)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "godo:", err)
@@ -89,19 +86,15 @@ var queueResumeCmd = &cobra.Command{
 }
 
 func queueOp(name string, pause bool) {
-	config.InitConfig()
-	sock := config.GetSocketPath()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := autospawn.EnsureRunning(ctx, sock, autospawn.SpawnSupervisor); err != nil {
+	c, err := targetClient()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "godo:", err)
 		os.Exit(1)
 	}
-	c := proto.NewClient(sock)
-	var (
-		resp *proto.QueueOpResponse
-		err  error
-	)
+
+	var resp *proto.QueueOpResponse
 	if pause {
 		resp, err = c.QueuePause(ctx, name)
 	} else {
