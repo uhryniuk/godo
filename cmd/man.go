@@ -106,7 +106,9 @@ func readManTopic(topic string) (string, error) {
 			return nil
 		}
 		base := strings.TrimSuffix(filepath.Base(p), ".md")
-		if strings.EqualFold(base, topic) {
+		if strings.EqualFold(base, topic) || strings.EqualFold(strings.TrimSuffix(p, ".md"), topic) {
+			// Basename match (godo man hooks) or path match
+			// (godo man config/queues) — the --list topics are paths.
 			matches = append(matches, p)
 		}
 		return nil

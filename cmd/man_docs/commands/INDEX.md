@@ -11,6 +11,7 @@ One file per command group — read only what you need.
 | [send.md](send.md) | `send` | write to a job's stdin (agent-safe) |
 | [attach.md](attach.md) | `attach`, `--steal` | interactive PTY takeover (human) |
 | [wait.md](wait.md) | `wait`, `--until`, `--any`, `--timeout` | script around jobs, readiness |
+| [queue.md](queue.md) | `queue ls/pause/resume`, `--queue`, `--priority` | cap concurrency per domain |
 | [service.md](service.md) | `service ls/add/new/rm/reload/up/down` | declarative services, dependencies |
 | [daemon.md](daemon.md) | `daemon status/shutdown/upgrade/run` | daemon lifecycle, binary swaps |
 
