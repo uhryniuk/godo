@@ -62,6 +62,9 @@ type Daemon struct {
 	// with injected callbacks; definitions arrive via SetQueues.
 	queues *queueScheduler
 
+	// Pipe engine (#65): live job-to-job wiring over mux -> merger.
+	pipes *pipeEngine
+
 	listener   net.Listener
 	wg         sync.WaitGroup
 	shutdownCh chan struct{}
@@ -86,12 +89,35 @@ func New(socketPath string) *Daemon {
 	// Rotation knobs arrive with the rest of the CLI config via
 	// ConfigureFromCli (cmd layer) — keep zero until then (#60).
 	d.runner.SetOnExit(d.onJobExit)
+	d.runner.SetOnStart(func(hash string) {
+		// Pipe lazy re-arm (#65): this (re)connects persisted edges whose
+		// peer is already running — covers restarts, service autostart
+		// ordering, and boot.
+		d.pipes.ArmEdgesFor(hash)
+	})
 	d.cron = newCronner(d.spawnCronJob)
 	d.SetBackoffPolicy(BackoffPolicy{}) // install defaults
 
 	// Log rotation defaults to off (legacy single-file behavior, #60);
 	// the cmd layer installs the parsed [log] config before Listen.
 	d.SetLogRotation(config.ResolvedLogConfig{})
+
+	// Pipe engine (#65).
+	d.pipes = newPipeEngine(
+		d.runner.Multiplexer,
+		d.runner.InputMerger,
+		func(hash string) []string {
+			j, err := d.registry.GetCopy(hash)
+			if err != nil {
+				return nil
+			}
+			return j.PipedTo
+		},
+		func(hash string) bool {
+			j, err := d.registry.GetCopy(hash)
+			return err == nil && (j.State == job.Running || j.State == job.Paused)
+		},
+	)
 
 	// Queue scheduler (#64). Definitions default to none (no [queues]
 	// config = no queueing anywhere; jobs without --queue are untouched).

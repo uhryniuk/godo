@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -105,21 +106,51 @@ func renderListTable(jobs []job.Job) {
 		return
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tNAME\tSTATE\tPID\tUPTIME\tEXIT\tWHEN")
+	fmt.Fprintln(tw, "ID\tNAME\tSTATE\tPID\tUPTIME\tEXIT\tWHEN\tPIPES")
 	now := time.Now()
+	// Pipe edges (#65): render as name arrows, resolved within the list.
+	nameByHash := map[string]string{}
+	for _, j := range jobs {
+		nameByHash[j.Hash] = j.Name
+	}
 	for _, j := range jobs {
 		state := string(j.State)
 		if j.BlockedOn != "" {
 			state = fmt.Sprintf("blocked:%s", j.BlockedOn)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
+		pipes := renderPipeCell(j, nameByHash)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n",
 			j.ShortID(), j.Name, state, j.PID,
 			uptime(j.StartedAt, j.ExitedAt, now),
 			exitStr(j.State, j.ExitCode),
 			whenStr(j.RunAfter, j.State, now),
+			pipes,
 		)
 	}
 	_ = tw.Flush()
+}
+
+// renderPipeCell shows persisted pipe edges (#65): "→to ←from", names
+// when resolvable, hash prefixes otherwise.
+func renderPipeCell(j job.Job, nameByHash map[string]string) string {
+	var parts []string
+	for _, to := range j.PipedTo {
+		parts = append(parts, "→"+pipePeerName(to, nameByHash))
+	}
+	for _, from := range j.PipedFrom {
+		parts = append(parts, "←"+pipePeerName(from, nameByHash))
+	}
+	return strings.Join(parts, " ")
+}
+
+func pipePeerName(hash string, nameByHash map[string]string) string {
+	if n, ok := nameByHash[hash]; ok && n != "" {
+		return n
+	}
+	if len(hash) > 8 {
+		return hash[:8]
+	}
+	return hash
 }
 
 // renderListJSON emits the full job records as a JSON array. Empty
