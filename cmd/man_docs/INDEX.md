@@ -19,7 +19,7 @@ an agent starts and drives tasks, a human attaches interactively anytime.
 ## Docs map
 
 - [commands/INDEX.md](commands/INDEX.md) — one file per command group
-- [config/INDEX.md](config/INDEX.md) — config.toml knobs (hooks, log, retention, env)
+- [config/INDEX.md](config/INDEX.md) — config.toml knobs (hooks, log, queues, retention, env)
 - [guides/INDEX.md](guides/INDEX.md) — workflows and recipes (start here for examples)
 
 ## The 5-command quickstart
