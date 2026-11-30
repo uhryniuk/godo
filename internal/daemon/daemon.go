@@ -78,9 +78,15 @@ func New(socketPath string) *Daemon {
 		shutdownCh: make(chan struct{}, 1),
 	}
 	d.runner = NewRunner(d.registry, d.Save)
+	// Rotation knobs arrive with the rest of the CLI config via
+	// ConfigureFromCli (cmd layer) — keep zero until then (#60).
 	d.runner.SetOnExit(d.onJobExit)
 	d.cron = newCronner(d.spawnCronJob)
 	d.SetBackoffPolicy(BackoffPolicy{}) // install defaults
+
+	// Log rotation defaults to off (legacy single-file behavior, #60);
+	// the cmd layer installs the parsed [log] config before Listen.
+	d.SetLogRotation(config.ResolvedLogConfig{})
 	d.metrics = newMetricsStore()
 	return d
 }

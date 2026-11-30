@@ -4,13 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"math/rand"
 	"net"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/uhryniuk/godo/internal/buildinfo"
@@ -523,7 +521,8 @@ func (d *Daemon) handleLogs(req proto.Request) proto.Response {
 	if errResp != nil {
 		return *errResp
 	}
-	body, _ := os.ReadFile(filepath.Join(j.LogDir, outputLogName))
+	// Segment-aware (#60): rotation may have split history into files.
+	body, _ := readLogAll(j.LogDir)
 	return ok(proto.LogsResponse{Output: string(body)})
 }
 
@@ -544,12 +543,24 @@ func (d *Daemon) handleLogsStream(req proto.Request, conn net.Conn) {
 	if err := proto.WriteFrame(conn, proto.Response{OK: true}); err != nil {
 		return
 	}
-	path := filepath.Join(j.LogDir, outputLogName)
+	// Segment-aware (#60). frameWriter keeps the copy loop on the wire
+	// protocol (io.Copy would write raw bytes otherwise).
 	if body.TailLines > 0 {
-		streamFileTail(conn, path, body.TailLines)
-		return
+		// Plan first so the truncation marker (#21 UX) can PRECEDE the
+		// tail bytes — only when lines were actually cut.
+		pieces, truncated, terr := planLogTail(j.LogDir, body.TailLines)
+		if terr == nil && truncated {
+			_ = proto.WriteFrame(conn, proto.DataFrame{
+				Data: fmt.Appendf(nil, "[godo: showing last %d lines — full history: godo logs <id>]\n", body.TailLines),
+			})
+		}
+		for _, p := range pieces {
+			_, _ = copySegmentFrom(frameWriter{conn}, p.seg, p.offset, -1)
+		}
+	} else {
+		_ = streamLogAll(frameWriter{conn}, j.LogDir)
 	}
-	streamFile(conn, path)
+	_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
 }
 
 // tailStartOffset returns the byte offset where the last maxLines of the
@@ -588,80 +599,6 @@ func tailStartOffset(f *os.File, size int64, maxLines int) (int64, error) {
 	return 0, nil
 }
 
-// streamFileTail streams the last maxLines lines of the file, prefixed
-// with a truncation marker when history was cut (#21).
-func streamFileTail(conn net.Conn, path string, maxLines int) {
-	f, err := os.Open(path)
-	if err != nil {
-		_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
-		return
-	}
-	defer func() { _ = f.Close() }()
-
-	info, err := f.Stat()
-	if err != nil {
-		_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
-		return
-	}
-	start, err := tailStartOffset(f, info.Size(), maxLines)
-	if err != nil {
-		_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
-		return
-	}
-	if start > 0 {
-		marker := fmt.Sprintf("[godo: showing last %d lines — full history: godo logs <id>]\n", maxLines)
-		_ = proto.WriteFrame(conn, proto.DataFrame{Data: []byte(marker)})
-	}
-
-	if _, err := f.Seek(start, io.SeekStart); err != nil {
-		_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
-		return
-	}
-	buf := make([]byte, 4096)
-	for {
-		n, rerr := f.Read(buf)
-		if n > 0 {
-			chunk := make([]byte, n)
-			copy(chunk, buf[:n])
-			if err := proto.WriteFrame(conn, proto.DataFrame{Data: chunk}); err != nil {
-				return
-			}
-		}
-		if rerr != nil {
-			break
-		}
-	}
-	_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
-}
-
-// streamFile writes the file's content as 4 KiB DataFrames followed by an
-// EOF frame. A missing file yields an empty stream (not an error): fresh
-// jobs legitimately have no output yet.
-func streamFile(conn net.Conn, path string) {
-	f, err := os.Open(path)
-	if err != nil {
-		_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
-		return
-	}
-	defer func() { _ = f.Close() }()
-
-	buf := make([]byte, 4096)
-	for {
-		n, rerr := f.Read(buf)
-		if n > 0 {
-			chunk := make([]byte, n)
-			copy(chunk, buf[:n])
-			if err := proto.WriteFrame(conn, proto.DataFrame{Data: chunk}); err != nil {
-				return
-			}
-		}
-		if rerr != nil {
-			break
-		}
-	}
-	_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
-}
-
 // handleLogsFollow streams the job's combined log: first replays the
 // existing on-disk content up to the moment of subscription, then forwards
 // live writes from the multiplexer until the job exits or the client
@@ -678,65 +615,35 @@ func (d *Daemon) handleLogsFollow(req proto.Request, conn net.Conn) {
 		return
 	}
 
-	logPath := filepath.Join(j.LogDir, outputLogName)
-	f, err := os.Open(logPath)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
-		return
-	}
-	if f != nil {
-		defer func() { _ = f.Close() }()
-	}
-
+	logDir := j.LogDir
 	mux := d.runner.Multiplexer(j.Hash)
 
 	var (
-		sub      *Subscriber
-		fileSize int64
+		sub     *Subscriber
+		logSnap logState
 	)
 	if mux != nil {
+		// Atomic handoff: the segment snapshot is captured under the mux
+		// lock — and since the durable sink writes synchronously (#76),
+		// the snapshot covers every byte mux'd to date. Rotated segments
+		// are immutable; the active file's captured size is the boundary.
 		s, snap, err := mux.SubscribeWithLockedSnapshot(func() (any, error) {
-			if f == nil {
-				return int64(0), nil
-			}
-			info, statErr := f.Stat()
-			if statErr != nil {
-				return int64(0), nil
-			}
-			return info.Size(), nil
+			return snapshotLogState(logDir), nil
 		})
 		if err == nil {
 			sub = s
-			fileSize, _ = snap.(int64)
+			logSnap, _ = snap.(logState)
 			defer sub.Cancel()
 		}
-	} else if f != nil {
-		info, _ := f.Stat()
-		fileSize = info.Size()
+	} else {
+		logSnap = snapshotLogState(logDir)
 	}
 
-	// Replay [0, fileSize) from disk.
-	if f != nil && fileSize > 0 {
-		if _, err := f.Seek(0, io.SeekStart); err == nil {
-			remaining := fileSize
-			buf := make([]byte, 4096)
-			for remaining > 0 {
-				n := int64(len(buf))
-				if n > remaining {
-					n = remaining
-				}
-				read, rerr := f.Read(buf[:n])
-				if read > 0 {
-					if werr := proto.WriteFrame(conn, proto.DataFrame{Data: buf[:read]}); werr != nil {
-						return
-					}
-					remaining -= int64(read)
-				}
-				if rerr != nil {
-					break
-				}
-			}
-		}
+	// Replay the frozen history boundary from disk (all segments, then
+	// the active file up to the captured size).
+	if err := streamLogPrefix(frameWriter{conn}, logDir, logSnap); err != nil {
+		_ = proto.WriteFrame(conn, proto.DataFrame{EOF: true})
+		return
 	}
 
 	// Forward live writes until the mux closes (job exit) or the client
@@ -884,6 +791,13 @@ const (
 // config.toml [retention]). Call before Run (#7).
 func (d *Daemon) SetRetention(rc config.RetentionConfig) {
 	d.retention = rc
+}
+
+// SetLogRotation installs per-job output-log rotation knobs ([log]
+// config, #60). Zero value = rotation off. Must be called before Listen
+// (jobs started earlier keep their writer).
+func (d *Daemon) SetLogRotation(rc config.ResolvedLogConfig) {
+	d.runner.SetLogRotation(rc)
 }
 
 // SetHooks installs exit-hook commands (config.toml [hooks], #15).
@@ -1080,4 +994,19 @@ func (d *Daemon) handleList() proto.Response {
 
 func errf(format string, args ...any) proto.Response {
 	return proto.Response{OK: false, Error: fmt.Sprintf(format, args...)}
+}
+
+// frameWriter adapts a net.Conn to io.Writer on the wire protocol: every
+// Write emits one DataFrame. Used by the segment copy loops (#60) so
+// history replays arrive as frames, not raw bytes.
+type frameWriter struct{ conn net.Conn }
+
+func (fw frameWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if err := proto.WriteFrame(fw.conn, proto.DataFrame{Data: p}); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }

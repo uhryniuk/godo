@@ -1,6 +1,11 @@
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"fmt"
+	"os"
+
+	"github.com/spf13/cobra"
+)
 
 // supervisorCmd is the hidden double-fork target used by autospawn. Same
 // code path as `godo daemon`; the separate command exists so that
@@ -10,6 +15,9 @@ var supervisorCmd = &cobra.Command{
 	Use:    "supervisor",
 	Hidden: true,
 	Run: func(cmd *cobra.Command, args []string) {
-		runDaemonForeground()
+		if err := runDaemonForeground(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	},
 }

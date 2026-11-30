@@ -16,7 +16,9 @@ import (
 
 	"github.com/creack/pty"
 
+	"github.com/uhryniuk/godo/internal/config"
 	"github.com/uhryniuk/godo/internal/job"
+	"gopkg.in/natefinch/lumberjack.v2"
 )
 
 // outputLogName is the basename of the per-job combined log file. Single
@@ -25,11 +27,12 @@ const outputLogName = "output.log"
 
 // runningProc bundles all live state for one supervised process.
 type runningProc struct {
-	cmd     *exec.Cmd
-	ptmx    *os.File     // PTY master; child's stdio is bound to the slave
-	mux     *Multiplexer // fanout for PTY-master reads
-	merger  *InputMerger // fan-in to PTY master from N input sources
-	logFile *os.File     // per-job output.log; subscribed to mux
+	cmd       *exec.Cmd
+	ptmx      *os.File     // PTY master; child's stdio is bound to the slave
+	mux       *Multiplexer // fanout for PTY-master reads
+	merger    *InputMerger // fan-in to PTY master from N input sources
+	logSink   io.Writer    // per-job output history (file or lumberjack, #60)
+	logCloser io.Closer    // closes logSink on job teardown
 
 	readerDone chan struct{} // closed when the PTY reader goroutine exits
 	done       chan struct{} // closed at the end of watch(), after registry update — restart waits on this
@@ -52,6 +55,10 @@ type Runner struct {
 	// complete before the Store, via mu).
 	shutdownPublished atomic.Bool
 	watchers          sync.WaitGroup
+
+	// Log rotation knobs (#60), set via SetLogRotation. Zero value =
+	// rotation off (legacy single output.log).
+	logRotation config.ResolvedLogConfig
 }
 
 // ErrShuttingDown is returned by Start once CancelAllRestarts has run —
@@ -117,6 +124,14 @@ func (r *Runner) CancelAllRestarts() {
 // WasStopped reports whether Stop was called for hash since the last
 // Start. The reaper consults this so a restart-policy spawn cannot beat
 // a user-issued Stop into the procs map.
+// SetLogRotation installs the [log] rotation knobs (#60). Zero value =
+// off. Must be called before the first Start.
+func (r *Runner) SetLogRotation(rc config.ResolvedLogConfig) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.logRotation = rc
+}
+
 func (r *Runner) WasStopped(hash string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -184,10 +199,26 @@ func (r *Runner) Start(j *job.Job) error {
 	if err := os.MkdirAll(j.LogDir, 0o700); err != nil {
 		return fmt.Errorf("create log dir: %w", err)
 	}
-	logFile, err := os.OpenFile(filepath.Join(j.LogDir, outputLogName),
-		os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		return fmt.Errorf("open output log: %w", err)
+	var logSink io.Writer
+	var logCloser io.Closer
+	if r.logRotation.RotationEnabled() {
+		// Rotated segments (#60): lumberjack owns output.log; rotated
+		// output-<ts>.log(.gz) siblings are immutable and read back by
+		// the segment helpers (logsegments.go).
+		lj := &lumberjack.Logger{
+			Filename:   filepath.Join(j.LogDir, outputLogName),
+			MaxSize:    r.logRotation.MaxMB,
+			MaxBackups: r.logRotation.MaxFiles,
+			Compress:   r.logRotation.Compress,
+		}
+		logSink, logCloser = lj, lj
+	} else {
+		f, ferr := os.OpenFile(filepath.Join(j.LogDir, outputLogName),
+			os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		if ferr != nil {
+			return fmt.Errorf("open output log: %w", ferr)
+		}
+		logSink, logCloser = f, f
 	}
 
 	cmd := exec.Command(j.Command, j.Args...)
@@ -198,7 +229,7 @@ func (r *Runner) Start(j *job.Job) error {
 
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
-		_ = logFile.Close()
+		_ = logCloser.Close()
 		return fmt.Errorf("pty.Start: %w", err)
 	}
 
@@ -214,7 +245,7 @@ func (r *Runner) Start(j *job.Job) error {
 		j.ExitedAt = time.Time{}
 		j.ExitCode = 0
 	}); err != nil {
-		_ = logFile.Close()
+		_ = logCloser.Close()
 		return fmt.Errorf("update registry: %w", err)
 	}
 
@@ -229,7 +260,7 @@ func (r *Runner) Start(j *job.Job) error {
 	// the handoff fix): Write returning means the bytes are in the file —
 	// which makes the replay/follow handoff exact. Live viewers subscribe
 	// with drop policy.
-	mux.SetDurableSink(logFile)
+	mux.SetDurableSink(logSink)
 	merger := NewInputMerger(ptmx)
 
 	rp := &runningProc{
@@ -237,7 +268,8 @@ func (r *Runner) Start(j *job.Job) error {
 		ptmx:       ptmx,
 		mux:        mux,
 		merger:     merger,
-		logFile:    logFile,
+		logSink:    logSink,
+		logCloser:  logCloser,
 		readerDone: make(chan struct{}),
 		done:       make(chan struct{}),
 	}
@@ -254,7 +286,7 @@ func (r *Runner) Start(j *job.Job) error {
 		r.mu.Unlock()
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		_ = ptmx.Close()
-		_ = logFile.Close()
+		_ = logCloser.Close()
 		return ErrShuttingDown
 	}
 	r.procs[hash] = rp
@@ -311,7 +343,7 @@ func (r *Runner) watch(hash string, rp *runningProc) {
 	// (synchronous writes — the handoff fix), so closing the mux + file
 	// here loses nothing. Any logs-follow subscribers see channel close.
 	rp.mux.Close()
-	_ = rp.logFile.Close()
+	_ = rp.logCloser.Close()
 
 	// Tear down input side: any attached client's source goroutine
 	// stops; CloseAll waits for buffered input to flush before returning.
