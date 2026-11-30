@@ -36,6 +36,12 @@ type Spec struct {
 	Nice       int               `toml:"nice"`
 	IOnice     string            `toml:"ionice"`
 
+	// Queue membership (#64): this service's jobs submit into the named
+	// queue ([queues.NAME] in config.toml). Empty = start immediately.
+	// Cron fires enqueue here, so max_parallel=1 on a cron'd service
+	// skips ticks instead of stacking concurrent runs.
+	Queue string `toml:"queue"`
+
 	Cron CronSpec `toml:"cron"`
 
 	// Hooks are per-service overrides of the global [hooks] config (#15).
@@ -218,6 +224,9 @@ func (s *Spec) JobOptions() []job.Option {
 	}
 	if s.Cron.Schedule != "" {
 		opts = append(opts, job.WithCron(s.Cron.Schedule))
+	}
+	if s.Queue != "" {
+		opts = append(opts, job.WithQueue(s.Queue))
 	}
 	return opts
 }

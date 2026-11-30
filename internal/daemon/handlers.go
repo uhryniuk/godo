@@ -113,6 +113,10 @@ func (d *Daemon) handleSend(req proto.Request) proto.Response {
 	}
 	merger := d.runner.InputMerger(j.Hash)
 	if merger == nil {
+		if j.State == job.Queued {
+			return errf("job %s is queued (position %d in %q) — nothing to send to yet",
+				j.Name, d.queues.Position(j.Hash, j.Queue), j.Queue)
+		}
 		return errf("job %s is not running — nothing to send to", j.Name)
 	}
 	if len(body.Data) == 0 {
@@ -423,6 +427,22 @@ func (d *Daemon) handleRestart(req proto.Request) proto.Response {
 	if errResp != nil {
 		return *errResp
 	}
+	// Queued job (#64): stop = leave the line; restart = re-submit
+	// through the queue (explicit intent, but the domain still applies).
+	if j.State == job.Queued {
+		d.queues.Remove(j.Hash, j.Queue)
+		if err := d.registry.Update(j.Hash, func(jj *job.Job) {
+			jj.State = job.Pending
+		}); err != nil {
+			return errf("reset queued: %v", err)
+		}
+		snap, _ := d.registry.GetCopy(j.Hash)
+		if _, err := d.queues.Submit(&snap); err != nil {
+			return errf("restart: queue submit: %v", err)
+		}
+		snap, _ = d.registry.GetCopy(j.Hash)
+		return ok(proto.RestartResponse{Job: snap})
+	}
 	if err := d.stopAndWait(j.Hash); err != nil {
 		return errf("restart: stop: %v", err)
 	}
@@ -708,6 +728,11 @@ func (d *Daemon) handleAttach(req proto.Request, conn net.Conn) {
 	j, err := d.registry.Resolve(body.Target)
 	if err != nil {
 		_ = proto.WriteFrame(conn, errf("%s: %v", body.Target, err))
+		return
+	}
+	if j.State == job.Queued {
+		_ = proto.WriteFrame(conn, errf("job %s is queued (position %d in %q) — attach once it starts",
+			j.Name, d.queues.Position(j.Hash, j.Queue), j.Queue))
 		return
 	}
 

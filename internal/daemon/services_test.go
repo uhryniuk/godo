@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/uhryniuk/godo/internal/config"
 	"github.com/uhryniuk/godo/internal/job"
 	"github.com/uhryniuk/godo/internal/proto"
 )
@@ -53,6 +54,161 @@ func startDaemonWithServiceDir(t *testing.T, files map[string]string) (sock stri
 		case <-time.After(2 * time.Second):
 			t.Error("daemon did not stop within 2s")
 		}
+	}
+}
+
+// startDaemonWithServiceDirAndQueues: the startDaemonWithServiceDir
+// recipe + SetQueues wiring (#64) — the cmd layer owns config parsing,
+// so tests inject resolved defs directly.
+func startDaemonWithServiceDirAndQueues(t *testing.T, files map[string]string, defs map[string]int) (string, func()) {
+	t.Helper()
+	root, err := os.MkdirTemp("", "gd")
+	if err != nil {
+		t.Fatalf("mktemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	t.Setenv("HOME", root)
+	state := filepath.Join(root, "state")
+	svcDir := filepath.Join(root, "services")
+	if err := os.MkdirAll(state, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(svcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(svcDir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sock := filepath.Join(state, "godo.sock")
+	d := New(sock)
+	if len(defs) > 0 {
+		qc := config.QueuesConfig{}
+		for k, v := range defs {
+			qc[k] = config.QueueConfig{MaxParallel: v}
+		}
+		rq, rerr := config.ResolveQueues(qc)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		d.SetQueues(rq)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
+	waitForSocket(t, sock, 2*time.Second)
+	return sock, func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("daemon Run: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Error("daemon did not stop within 2s")
+		}
+	}
+}
+
+// TestServiceQueueParticipates: a service with queue = X submits into
+// the domain; when the slot is taken by an ad-hoc job, the service
+// parks (queued) and starts when the slot frees. Cron fires funnel
+// through the same path, so max_parallel=1 on a cron'd service skips
+// ticks instead of stacking concurrent runs.
+func TestServiceQueueParticipates(t *testing.T) {
+	specs := map[string]string{
+		"backup.toml": `
+name = "backup"
+command = "/bin/sh"
+args = ["-c", "sleep 30"]
+autostart = false
+queue = "backups"
+`,
+	}
+	sock, stop := startDaemonWithServiceDirAndQueues(t, specs, map[string]int{"backups": 1})
+	defer stop()
+	c := proto.NewClient(sock)
+	ctx := context.Background()
+
+	// Pre-fill the slot with an ad-hoc queued job.
+	pre, err := c.Run(ctx, proto.RunRequest{Command: "/bin/sh", Args: []string{"-c", "sleep 3"}, Queue: "backups"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		list, _ := c.List(ctx)
+		live := false
+		for _, j := range list.Jobs {
+			if j.Hash == pre.Job.Hash && j.State == job.Running {
+				live = true
+			}
+		}
+		if live {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Service submits AFTER the slot is taken (autostart=false so the
+	// boot order doesn't race the pre-fill): this is exactly the
+	// position a cron tick lands in.
+	if _, err2 := c.StartService(ctx, "backup"); err2 != nil {
+		t.Fatalf("start service: %v", err2)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	parked := false
+	for time.Now().Before(deadline) {
+		list, _ := c.List(ctx)
+		for _, j := range list.Jobs {
+			if j.Name == "backup" && j.State == job.Queued {
+				parked = true
+			}
+		}
+		if parked {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !parked {
+		t.Fatal("service job should park while the queue slot is taken")
+	}
+
+	// Ad-hoc job exits -> slot frees -> service starts.
+	deadline = time.Now().Add(5 * time.Second)
+	completed := false
+	for time.Now().Before(deadline) {
+		list, _ := c.List(ctx)
+		for _, j := range list.Jobs {
+			if j.Hash == pre.Job.Hash && j.State == job.Completed {
+				completed = true
+			}
+		}
+		if completed {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !completed {
+		t.Fatal("pre-fill job should complete (sleep 3)")
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	started := false
+	for time.Now().Before(deadline) {
+		list, _ := c.List(ctx)
+		for _, j := range list.Jobs {
+			if j.Name == "backup" && j.State == job.Running {
+				started = true
+			}
+		}
+		if started {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !started {
+		t.Fatal("service should start once the slot frees")
 	}
 }
 
