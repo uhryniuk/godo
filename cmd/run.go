@@ -138,7 +138,7 @@ func init() {
 	runCmd.Flags().StringVar(&runWorkingDir, "working-dir", "", "Working directory for the child")
 	runCmd.Flags().StringSliceVar(&runEnv, "env", nil, "KEY=VALUE env entry; repeat for multiple")
 	runCmd.Flags().IntVar(&runNice, "nice", 0, "POSIX nice value (-20..19)")
-	runCmd.Flags().StringVar(&runIOnice, "ionice", "", "I/O priority (parsed but currently a no-op)")
+	runCmd.Flags().StringVar(&runIOnice, "ionice", "", "I/O priority, Linux only: \"level\" or \"class:level\" (2:4 = best-effort 4); ignored on macOS")
 	runCmd.Flags().StringVar(&runRestart, "restart", "", "Restart policy: no | on-failure | always")
 	runCmd.Flags().BoolVar(&runEnvDaemon, "env-daemon", false, "use the daemon's environment instead of copying this shell's")
 	runCmd.Flags().StringVar(&runDelay, "delay", "", "schedule the first start (duration: 30m, 1h30m)")
