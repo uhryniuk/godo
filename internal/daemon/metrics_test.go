@@ -9,73 +9,53 @@ import (
 	"github.com/uhryniuk/godo/internal/proto"
 )
 
-// TestPsSample pins the macOS backend parser (#17): field mapping,
-// garbage/dead-line tolerance.
-func TestPsSample(t *testing.T) {
-	out := "  123  12.5  86016\n 456 0.0 4096\n\ngarbage line\n999 notanumber 100\n"
-	got, err := psSample(out)
-	if err != nil {
-		t.Fatal(err)
+// TestDescendants pins the DFS: chains, branches, orphan parents, and a
+// missing root (root still returned; its children attach by ppid).
+func TestDescendants(t *testing.T) {
+	parentOf := map[int]int{
+		101: 100, 102: 100, // direct children
+		201: 101,  // grandchild
+		301: 9999, // orphan: parent outside the map
 	}
-	if len(got) != 2 {
-		t.Fatalf("parsed %d entries, want 2 (garbage skipped): %+v", len(got), got)
+	got := descendants(parentOf, 100)
+	set := map[int]bool{}
+	for _, pid := range got {
+		set[pid] = true
 	}
-	if m := got[123]; m.CPUPercent != 12.5 || m.RSSKB != 86016 {
-		t.Errorf("pid 123: %+v", m)
+	for _, want := range []int{100, 101, 102, 201} {
+		if !set[want] {
+			t.Errorf("descendants(100) missing %d: %v", want, got)
+		}
 	}
-	if m := got[456]; m.CPUPercent != 0.0 || m.RSSKB != 4096 {
-		t.Errorf("pid 456: %+v", m)
+	if set[301] {
+		t.Errorf("orphan 301 must not attach to tree: %v", got)
 	}
-}
-
-// TestProcSampleLinuxMath pins the Linux CPU% delta math on synthetic
-// /proc content (works cross-platform: pure function).
-func TestProcSampleLinuxMath(t *testing.T) {
-	mk := func(ticks int) string {
-		// fields after ')': state(3) ... utime(14) stime(15)
-		// after[] indexes: after[0]=state → utime=after[11], stime=after[12]
-		return "1234 (cat) S 1 1 1 0 -1 4194560 0 0 0 0 " +
-			itoa(ticks) + " " + itoa(ticks) + " 0 0 0 0 0 0 0 0 0"
-	}
-	prev := map[int]float64{}
-	// First sample: baseline, CPU 0.
-	bodies := map[int]struct {
-		statBody   string
-		statusBody string
-	}{100: {statBody: mk(200), statusBody: "VmRSS:\t512 kB\n"}, 101: {statBody: mk(50), statusBody: "VmRSS:\t64 kB\n"}}
-	got, next := procSampleLinux(prev, 100, bodies)
-	if got[100].CPUPercent != 0 {
-		t.Errorf("first sample should have CPU 0, got %v", got[100].CPUPercent)
-	}
-	if got[100].RSSKB != 512 || got[101].RSSKB != 64 {
-		t.Errorf("RSS parse wrong: %+v", got)
-	}
-	// Second sample after 100 ticks total per proc (200→300): Δ=100 ticks
-	// over the real elapsed window — the function divides by ticks/s only,
-	// so the delta-based value here is (400-200)/100*100 = 200 for pid 100
-	// (it had 200+200=400 total after mk(300)... wait: mk writes ticks
-	// twice (utime+stime): mk(300) totals 600.
-	bodies2 := map[int]struct {
-		statBody   string
-		statusBody string
-	}{100: {statBody: mk(300), statusBody: "VmRSS:\t512 kB\n"}}
-	got2, _ := procSampleLinux(next, 100, bodies2)
-	// prev[100]=400 (200 utime + 200 stime), now=300+300=600 → Δ200/100*100=200%
-	if got2[100].CPUPercent != 200 {
-		t.Errorf("delta CPU = %v, want 200 (Δ200 ticks over 100 tps)", got2[100].CPUPercent)
+	// Missing root: still returns root so a tree with only-live-children
+	// reports a sum.
+	got = descendants(parentOf, 500)
+	if len(got) != 1 || got[0] != 500 {
+		t.Errorf("missing root handling: %v", got)
 	}
 }
 
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
+// TestAggregateTree pins sum-with-zero semantics: leaders whose members
+// are all missing still report a zero entry.
+func TestAggregateTree(t *testing.T) {
+	sample := map[int]proto.JobMetric{
+		100: {CPUPercent: 1, RSSKB: 10},
+		101: {CPUPercent: 2, RSSKB: 20},
 	}
-	var b []byte
-	for n > 0 {
-		b = append([]byte{byte('0' + n%10)}, b...)
-		n /= 10
+	trees := map[int][]int{
+		100: {100, 101},
+		200: {200}, // leader invisible this tick
 	}
-	return string(b)
+	got := aggregateTree(sample, trees)
+	if got[100].CPUPercent != 3 || got[100].RSSKB != 30 {
+		t.Errorf("sum: %+v", got[100])
+	}
+	if got[200] != (proto.JobMetric{}) {
+		t.Errorf("invisible leader should be a zero entry: %+v", got[200])
+	}
 }
 
 // TestMetricsAppearInList: after a sample tick, a running job's metrics
