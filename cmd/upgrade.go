@@ -16,11 +16,13 @@ import (
 
 	"github.com/uhryniuk/godo/internal/buildinfo"
 	"github.com/uhryniuk/godo/internal/job"
+	"github.com/uhryniuk/godo/internal/proto"
 )
 
 var (
 	upgradeYes   bool
 	upgradeForce bool
+	upgradeLive  bool
 )
 
 var upgradeCmd = &cobra.Command{
@@ -46,22 +48,33 @@ to do and exits — pass --force to shut it down anyway.`,
 // and the deprecated upgrade alias).
 func runUpgrade() {
 	config.InitConfig()
+
+	// --live (#67): zero-downtime handoff — no jobs die. Requires the
+	// daemon to be running WITH live-upgrade enabled (tableflip).
+	if upgradeLive {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		client := proto.NewClient(config.GetSocketPath())
+		fmt.Println("live upgrade: handing listener + running jobs to a fresh daemon…")
+		if err := client.UpgradeLive(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "godo: live upgrade failed — old daemon still running;",
+				"fall back to 'godo daemon upgrade' (stop-and-restart):", err)
+			os.Exit(1)
+		}
+		fmt.Println("live upgrade complete: same jobs, new daemon, zero downtime")
+		return
+	}
+
 	c, cerr := targetClient()
 	if cerr != nil {
 		fmt.Fprintln(os.Stderr, "godo:", cerr)
 		os.Exit(1)
 	}
 
-	client := c
-	if !client.Reachable(time.Second) {
-		fmt.Println("(daemon not running; nothing to upgrade)")
-		return
-	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	ping, err := client.Ping(ctx)
+	ping, err := c.Ping(ctx)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "godo: ping daemon:", err)
 		os.Exit(1)
@@ -78,7 +91,7 @@ func runUpgrade() {
 	}
 
 	// Surface what's about to die.
-	listResp, err := client.List(ctx)
+	listResp, err := c.List(ctx)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "godo: list jobs:", err)
 		os.Exit(1)
@@ -108,7 +121,7 @@ func runUpgrade() {
 		}
 	}
 
-	if err := client.Shutdown(ctx); err != nil {
+	if err := c.Shutdown(ctx); err != nil {
 		// EOF / closed-conn is the daemon hanging up while shutting
 		// down — expected, not a failure. Anything else is real.
 		if !errors.Is(err, io.EOF) {
@@ -123,7 +136,7 @@ func runUpgrade() {
 	// Confirm the daemon is actually gone before reporting success.
 	exitDeadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(exitDeadline) {
-		if !client.Reachable(200 * time.Millisecond) {
+		if !c.Reachable(200 * time.Millisecond) {
 			fmt.Printf("supervisor stopped; the next 'godo' command will start %s\n", cliBuild)
 			return
 		}

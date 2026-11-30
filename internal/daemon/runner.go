@@ -27,7 +27,8 @@ const outputLogName = "output.log"
 
 // runningProc bundles all live state for one supervised process.
 type runningProc struct {
-	cmd       *exec.Cmd
+	cmd       *exec.Cmd    // nil for adopted jobs (live upgrade, #67)
+	proc      *os.Process  // adopted: pid handle for signaling
 	ptmx      *os.File     // PTY master; child's stdio is bound to the slave
 	mux       *Multiplexer // fanout for PTY-master reads
 	merger    *InputMerger // fan-in to PTY master from N input sources
@@ -148,6 +149,18 @@ func (r *Runner) SetOnStart(fn func(hash string)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onStart = fn
+}
+
+// AdoptedCandidates lists procs eligible for live-upgrade handoff
+// (#67): everything running.
+func (r *Runner) AdoptedCandidates() map[string]*runningProc {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make(map[string]*runningProc, len(r.procs))
+	for h, rp := range r.procs {
+		out[h] = rp
+	}
+	return out
 }
 
 func (r *Runner) WasStopped(hash string) bool {

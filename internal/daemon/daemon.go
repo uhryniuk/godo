@@ -4,6 +4,8 @@
 package daemon
 
 import (
+	"github.com/cloudflare/tableflip"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -67,6 +69,8 @@ type Daemon struct {
 
 	// Remote frontend (#66): optional TCP+TLS serving. Nil = off.
 	remoteListen string
+	// Live upgrade (#67): tableflip upgrader. Nil = normal mode.
+	upgrader *tableflip.Upgrader
 
 	listener   net.Listener
 	wg         sync.WaitGroup
@@ -204,9 +208,15 @@ func (d *Daemon) Run(ctx context.Context) error {
 		slog.Info("boot: removed orphaned log dirs", "count", n)
 	}
 	d.sweepRetention(false)
-	d.reconcileBootedJobs()
 	d.applyServicesOnBoot()
 	d.cron.Start()
+
+	// Live upgrade (#67): in tableflip mode (upgrade child OR the
+	// process that will trigger upgrades), the unix listener comes from
+	// tableflip — inherited across the handoff so the socket never
+	// drops. Adoption must precede reconcile... it already ran, so
+	// adopted jobs are EXCLUDED from the orphan reap below via the
+	// runner's live-proc map (reap checks procs).
 
 	// Job metrics sampling (#17): one batched OS query per 2s tick.
 	metricsStop := make(chan struct{})
@@ -218,11 +228,47 @@ func (d *Daemon) Run(ctx context.Context) error {
 
 	// Remove stale socket from a prior crashed daemon. If a live daemon owns
 	// it, the Listen call below will fail and we exit cleanly.
-	_ = os.Remove(d.socketPath)
+	// (Tableflip mode: the listener is inherited, never re-bound.)
+	if d.upgrader == nil {
+		_ = os.Remove(d.socketPath)
+	}
 
-	l, err := net.Listen("unix", d.socketPath)
-	if err != nil {
-		return fmt.Errorf("listen %s: %w", d.socketPath, err)
+	var l net.Listener
+	if d.upgrader != nil {
+		var lerr error
+		l, lerr = d.upgrader.Listen("unix", d.socketPath)
+		if lerr != nil {
+			return fmt.Errorf("tableflip listen %s: %w", d.socketPath, lerr)
+		}
+		// Adopt inherited PTY masters (children of the previous daemon).
+		// Must happen BEFORE Ready (Ready closes unused inherited fds).
+		adopted := d.adoptInherited(d.upgrader)
+		if len(adopted) > 0 {
+			slog.Info("live upgrade: adopted jobs", "count", len(adopted))
+		}
+		if rerr := d.upgrader.Ready(); rerr != nil {
+			return fmt.Errorf("tableflip ready: %w", rerr)
+		}
+		// A live-upgrade trigger: RPC (daemon upgrade --live) or SIGUSR2.
+		go func() {
+			sigCh2 := make(chan os.Signal, 1)
+			signal.Notify(sigCh2, syscall.SIGUSR2)
+			defer signal.Stop(sigCh2)
+			select {
+			case <-sigCh2:
+			case <-ctx.Done():
+				return
+			}
+			if uerr := d.triggerLiveUpgrade(); uerr != nil {
+				slog.Error("live upgrade failed", "err", uerr)
+			}
+		}()
+	} else {
+		var err error
+		l, err = net.Listen("unix", d.socketPath)
+		if err != nil {
+			return fmt.Errorf("listen %s: %w", d.socketPath, err)
+		}
 	}
 	d.listener = l
 	slog.Info("daemon listening", "socket", d.socketPath, "pid", os.Getpid())
@@ -249,6 +295,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 			}
 		}
 	}
+	// Boot reconcile AFTER adoption (#67): the reap skips jobs this
+	// runner actually owns (LivePIDs), so adopted live-upgrade children
+	// are never marked Failed. In normal boots the runner is empty and
+	// the reap behaves exactly as before.
+	d.reconcileBootedJobs()
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
@@ -256,13 +307,28 @@ func (d *Daemon) Run(ctx context.Context) error {
 
 	shutdownReason := make(chan string, 1)
 	go func() {
-		select {
-		case sig := <-sigCh:
-			shutdownReason <- "signal:" + sig.String()
-		case <-ctx.Done():
-			shutdownReason <- "context"
-		case <-d.shutdownCh:
-			shutdownReason <- "rpc"
+		if d.upgrader != nil {
+			select {
+			case <-d.upgrader.Exit():
+				// New daemon is Ready: exit WITHOUT stopping children
+				// (they belong to the new daemon now). Invariant #67.
+				shutdownReason <- "live-upgrade"
+			case sig := <-sigCh:
+				shutdownReason <- "signal:" + sig.String()
+			case <-ctx.Done():
+				shutdownReason <- "context"
+			case <-d.shutdownCh:
+				shutdownReason <- "rpc"
+			}
+		} else {
+			select {
+			case sig := <-sigCh:
+				shutdownReason <- "signal:" + sig.String()
+			case <-ctx.Done():
+				shutdownReason <- "context"
+			case <-d.shutdownCh:
+				shutdownReason <- "rpc"
+			}
 		}
 		_ = l.Close()
 	}()
@@ -291,6 +357,18 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// fire during or after child teardown (#3).
 	close(metricsStop)
 	close(depStop)
+	reason := <-shutdownReason
+	liveHandoff := reason == "live-upgrade"
+	if liveHandoff {
+		// Live upgrade (#67): children are the new daemon's problem.
+		// Keep adopted watchers alive until THIS process exits; do not
+		// CancelAllRestarts/StopAll (that would kill the jobs we just
+		// handed off). The registry already has final running-state.
+		d.cron.Stop()
+		_ = os.Remove(d.socketPath)
+		slog.Info("daemon handed off (live upgrade); jobs keep running")
+		return nil
+	}
 	d.runner.CancelAllRestarts()
 	// Halt every supervised child and wait for their watchers to finish
 	// so no goroutine writes to the registry after we save it below.
@@ -300,7 +378,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err := SaveRegistry(d.stateDir, d.registry); err != nil {
 		slog.Warn("save registry on shutdown", "err", err)
 	}
-	slog.Info("daemon stopped", "reason", <-shutdownReason)
+	slog.Info("daemon stopped", "reason", reason)
 	return nil
 }
 

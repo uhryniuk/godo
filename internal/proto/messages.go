@@ -21,6 +21,7 @@ const (
 	OpQueueList      Op = "QueueList"
 	OpAuth           Op = "Auth"
 	OpPipe           Op = "Pipe"
+	OpUpgradeLive    Op = "UpgradeLive"
 	OpUnpipe         Op = "Unpipe"
 	OpQueuePause     Op = "QueuePause"
 	OpQueueResume    Op = "QueueResume"
@@ -97,6 +98,10 @@ type RunResponse struct {
 type AuthRequest struct {
 	Secret string `json:"secret"`
 }
+
+// UpgradeLiveResponse is the (empty) OpUpgradeLive reply: reaching it
+// means the new daemon is Ready and the old one is exiting (#67).
+type UpgradeLiveResponse struct{}
 
 // PipeRequest targets OpPipe/OpUnpipe (#65). From/To are job targets
 // (id|name|hash-prefix) resolved by the daemon.

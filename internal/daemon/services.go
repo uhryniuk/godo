@@ -86,7 +86,13 @@ func (d *Daemon) loadServicesOnBoot() []*service.Spec {
 func (d *Daemon) reconcileBootedJobs() {
 	now := time.Now()
 
+	livePIDs := d.runner.LivePIDs()
 	for _, snap := range d.registry.Snapshot() {
+		// Live-upgrade adoption (#67): a job this runner owns (inherited
+		// PTY, live process) is NOT an orphan — never reap it.
+		if _, owned := livePIDs[snap.PID]; snap.PID > 0 && owned {
+			continue
+		}
 		if snap.State == job.Pending && !snap.RunAfter.IsZero() {
 			// Scheduled start survived a daemon restart (#14): past-due
 			// fires immediately, future re-arms.

@@ -603,3 +603,11 @@ func (c *Client) Unpipe(ctx context.Context, from, to string) (*PipeResponse, er
 	}
 	return &out, nil
 }
+
+// UpgradeLive triggers a zero-downtime daemon upgrade: the daemon hands
+// its listener + running jobs' PTY masters to a fresh process (#67).
+// Blocks until the new daemon is Ready (or the upgrade failed — the old
+// daemon keeps serving either way).
+func (c *Client) UpgradeLive(ctx context.Context) error {
+	return c.callTyped(ctx, Request{Op: OpUpgradeLive}, nil)
+}

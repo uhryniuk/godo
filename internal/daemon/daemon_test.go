@@ -9,11 +9,20 @@ import (
 
 	"go.uber.org/goleak"
 
+	"github.com/cloudflare/tableflip"
 	"github.com/uhryniuk/godo/internal/config"
+
 	"github.com/uhryniuk/godo/internal/proto"
 )
 
 func TestMain(m *testing.M) {
+	// Live-upgrade e2e (#67): tableflip re-executes this test binary as
+	// the upgrade child. The child never runs tests — it serves the
+	// daemon until killed.
+	if os.Getenv(upgradeChildEnv) == "1" {
+		runUpgradeChildMain()
+		os.Exit(0)
+	}
 	// lumberjack (#60) spawns a millRun ticker goroutine that has no
 	// external stop: Close() closes the file but the goroutine only
 	// exits via an internal nil send Close never makes (upstream wart).
@@ -22,6 +31,30 @@ func TestMain(m *testing.M) {
 	// %2e: the pkg-path dot is URL-escaped in Go symbol names.
 	goleak.VerifyTestMain(m,
 		goleak.IgnoreTopFunction("gopkg.in/natefinch/lumberjack%2ev2.(*Logger).millRun"))
+}
+
+const upgradeChildEnv = "GODO_TEST_UPGRADE_CHILD"
+const upgradeChildSockEnv = "GODO_TEST_UPGRADE_SOCK"
+
+// runUpgradeChildMain is the upgrade-child entrypoint: a full daemon at
+// the same socket path, adopted into the tableflip parent (fd
+// inheritance), serving until shutdown.
+func runUpgradeChildMain() {
+	sock := os.Getenv(upgradeChildSockEnv)
+	if sock == "" {
+		os.Exit(3)
+	}
+	upg, err := tableflip.New(tableflip.Options{
+		PIDFile:        sock + ".pid",
+		UpgradeTimeout: 20 * time.Second,
+	})
+	if err != nil {
+		os.Exit(3)
+	}
+	defer upg.Stop()
+	d := New(sock)
+	d.SetUpgrader(upg)
+	_ = d.Run(context.Background()) // blocks; returns on shutdown RPC
 }
 
 // startDaemon spins up a Daemon on a temp socket and returns a stop func.
