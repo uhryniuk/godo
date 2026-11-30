@@ -43,6 +43,10 @@ func (d *Daemon) dispatch(req proto.Request) proto.Response {
 		return d.handleRemove(req)
 	case proto.OpPause:
 		return d.handlePause(req)
+	case proto.OpPipe:
+		return d.handlePipe(req)
+	case proto.OpUnpipe:
+		return d.handleUnpipe(req)
 	case proto.OpQueueList:
 		return d.handleQueueList()
 	case proto.OpQueuePause:
@@ -905,6 +909,13 @@ func (d *Daemon) onJobExit(hash string, exitCode int, state job.State) {
 		d.queues.OnExit(hash, snap.Queue)
 	}
 
+	// Pipes (#65): an endpoint exit tears down every pipe touching it.
+	// A's exit: mux channel close = natural EOF into B. B's exit: pump
+	// sees the dead source. Edge fields stay persisted for re-arm on
+	// restart — but a terminal (non-restarting) endpoint means the edge
+	// is stale only until the other side restarts; keep fields.
+	d.pipes.TeardownAllFor(hash)
+
 	willRespawn := false
 	if !userStopped && snap.Restart != job.RestartNo && snap.Restart.ShouldRestart(exitCode) {
 		// Streak resets after a stable run (backoff_reset_secs, default
@@ -1140,4 +1151,94 @@ func (d *Daemon) handleQueuePauseResume(req proto.Request, pause bool) proto.Res
 		slog.Info("queue resumed", "queue", body.Name, "max_parallel", mp)
 	}
 	return ok(proto.QueueOpResponse{Name: body.Name, Paused: pause})
+}
+
+// handlePipe wires A's output into B's input (#65).
+func (d *Daemon) handlePipe(req proto.Request) proto.Response {
+	var body proto.PipeRequest
+	if err := json.Unmarshal(req.Body, &body); err != nil {
+		return errf("decode pipe: %v", err)
+	}
+	from, err := d.registry.Resolve(body.From)
+	if err != nil {
+		return errf("from: %v", err)
+	}
+	to, err := d.registry.Resolve(body.To)
+	if err != nil {
+		return errf("to: %v", err)
+	}
+	if from.Hash == to.Hash {
+		return errf("cannot pipe a job into itself")
+	}
+	if err := d.pipes.Pipe(from.Hash, to.Hash); err != nil {
+		return errf("%v", err)
+	}
+	// Persist the edge on both jobs (dedup).
+	_ = d.registry.Update(from.Hash, func(j *job.Job) {
+		if !containsStr(j.PipedTo, to.Hash) {
+			j.PipedTo = append(j.PipedTo, to.Hash)
+		}
+	})
+	_ = d.registry.Update(to.Hash, func(j *job.Job) {
+		if !containsStr(j.PipedFrom, from.Hash) {
+			j.PipedFrom = append(j.PipedFrom, from.Hash)
+		}
+	})
+	if err := d.Save(); err != nil {
+		slog.Warn("save after pipe", "err", err)
+	}
+	armed := false
+	for _, e := range d.pipes.Edges() {
+		if e[0] == from.Hash && e[1] == to.Hash {
+			armed = true
+			break
+		}
+	}
+	return ok(proto.PipeResponse{From: from.Hash, To: to.Hash, Armed: armed})
+}
+
+// handleUnpipe removes a pipe edge (#65).
+func (d *Daemon) handleUnpipe(req proto.Request) proto.Response {
+	var body proto.PipeRequest
+	if err := json.Unmarshal(req.Body, &body); err != nil {
+		return errf("decode unpipe: %v", err)
+	}
+	from, err := d.registry.Resolve(body.From)
+	if err != nil {
+		return errf("from: %v", err)
+	}
+	to, err := d.registry.Resolve(body.To)
+	if err != nil {
+		return errf("to: %v", err)
+	}
+	d.pipes.Teardown(from.Hash, to.Hash)
+	_ = d.registry.Update(from.Hash, func(j *job.Job) {
+		j.PipedTo = removeStr(j.PipedTo, to.Hash)
+	})
+	_ = d.registry.Update(to.Hash, func(j *job.Job) {
+		j.PipedFrom = removeStr(j.PipedFrom, from.Hash)
+	})
+	if err := d.Save(); err != nil {
+		slog.Warn("save after unpipe", "err", err)
+	}
+	return ok(proto.PipeResponse{From: from.Hash, To: to.Hash})
+}
+
+func containsStr(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func removeStr(list []string, s string) []string {
+	out := list[:0]
+	for _, v := range list {
+		if v != s {
+			out = append(out, v)
+		}
+	}
+	return out
 }

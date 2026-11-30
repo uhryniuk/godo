@@ -34,8 +34,9 @@ type Multiplexer struct {
 	mu          sync.Mutex
 	subscribers []*Subscriber
 	closed      bool
-	durable     io.Writer // the job's output.log; nil = no durable sink
-	fileDropped uint64    // bytes lost from the FILE via valve (worst case)
+	durable     io.Writer     // the job's output.log; nil = no durable sink
+	fileDropped uint64        // bytes lost from the FILE via valve (worst case)
+	blockValve  time.Duration // per-chunk valve for block subscribers (0 = default)
 
 	// durableTimeout bounds one synchronous sink write; 0 = 5s default
 	// (tests shorten it via SetDurableTimeoutForTest).
@@ -58,7 +59,10 @@ type Subscriber struct {
 	Ch      chan []byte
 	dropped uint64
 	mux     *Multiplexer
+	block   bool // block-on-full (backpressure) vs drop-on-full
 }
+
+const defaultBlockValve = 5 * time.Second
 
 // NewMultiplexer constructs a Multiplexer. bufSize controls the per-
 // subscriber channel buffer (in chunks, not bytes).
@@ -94,6 +98,35 @@ func (m *Multiplexer) Subscribe() *Subscriber {
 	}
 	m.subscribers = append(m.subscribers, s)
 	return s
+}
+
+// SubscribeBlock registers a BLOCK-policy viewer: channel sends block
+// until the consumer drains, giving end-to-end backpressure (a slow
+// pipe sink slows the producer — no silent loss, #65). A valve bounds
+// the stall: past it the chunk is dropped AND counted (surfaced via
+// Dropped), so a wedged consumer can never wedge the daemon. Tests
+// shorten the valve via SetBlockValveForTest.
+func (m *Multiplexer) SubscribeBlock() *Subscriber {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sub := &Subscriber{
+		Ch:    make(chan []byte, m.bufSize),
+		mux:   m,
+		block: true,
+	}
+	if m.closed {
+		close(sub.Ch)
+		return sub
+	}
+	m.subscribers = append(m.subscribers, sub)
+	return sub
+}
+
+// SetBlockValveForTest shortens the block-send valve. Test-only.
+func (m *Multiplexer) SetBlockValveForTest(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.blockValve = d
 }
 
 // SubscribeWithLockedSnapshot returns a subscriber along with a value
@@ -162,11 +195,27 @@ func (m *Multiplexer) Write(p []byte) (int, error) {
 		}
 	}
 
+	bValve := m.blockValve
+	if bValve == 0 {
+		bValve = defaultBlockValve
+	}
 	for _, s := range m.subscribers {
+		if !s.block {
+			// Drop-policy viewer: never blocks the producer.
+			select {
+			case s.Ch <- chunk:
+			default:
+				atomic.AddUint64(&s.dropped, uint64(len(chunk)))
+			}
+			continue
+		}
+		// Block-policy (pipe sink): backpressure with a valve.
 		select {
 		case s.Ch <- chunk:
-		default:
+		case <-time.After(bValve):
 			atomic.AddUint64(&s.dropped, uint64(len(chunk)))
+			slog.Warn("block subscriber stalled past valve; chunk dropped",
+				"bytes", len(chunk), "after", bValve)
 		}
 	}
 	return len(p), nil

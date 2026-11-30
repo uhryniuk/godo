@@ -507,3 +507,23 @@ func (c *Client) QueueResume(ctx context.Context, name string) (*QueueOpResponse
 	}
 	return &out, nil
 }
+
+// Pipe wires from-job's output into to-job's stdin, live (#65).
+func (c *Client) Pipe(ctx context.Context, from, to string) (*PipeResponse, error) {
+	body, _ := json.Marshal(PipeRequest{From: from, To: to})
+	var out PipeResponse
+	if err := c.callTyped(ctx, Request{Op: OpPipe, Body: body}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Unpipe removes a live pipe edge (#65).
+func (c *Client) Unpipe(ctx context.Context, from, to string) (*PipeResponse, error) {
+	body, _ := json.Marshal(PipeRequest{From: from, To: to})
+	var out PipeResponse
+	if err := c.callTyped(ctx, Request{Op: OpUnpipe, Body: body}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}

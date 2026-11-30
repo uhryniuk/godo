@@ -19,6 +19,8 @@ const (
 	OpRemove         Op = "Remove"
 	OpPause          Op = "Pause"
 	OpQueueList      Op = "QueueList"
+	OpPipe           Op = "Pipe"
+	OpUnpipe         Op = "Unpipe"
 	OpQueuePause     Op = "QueuePause"
 	OpQueueResume    Op = "QueueResume"
 	OpResume         Op = "Resume"
@@ -86,6 +88,20 @@ type RunRequest struct {
 // RunResponse is the body of an OpRun reply.
 type RunResponse struct {
 	Job job.Job `json:"job"`
+}
+
+// PipeRequest targets OpPipe/OpUnpipe (#65). From/To are job targets
+// (id|name|hash-prefix) resolved by the daemon.
+type PipeRequest struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// PipeResponse is the body of OpPipe/OpUnpipe replies (#65).
+type PipeResponse struct {
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Armed bool   `json:"armed,omitempty"`
 }
 
 // QueueNameRequest targets OpQueuePause/OpQueueResume (#64).

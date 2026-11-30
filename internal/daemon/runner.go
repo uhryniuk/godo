@@ -43,6 +43,7 @@ type Runner struct {
 	registry *Registry
 	saveFn   func() error // called after every state transition
 	onExit   func(hash string, exitCode int, state job.State)
+	onStart  func(hash string) // fired after a successful spawn (#65 pipe re-arm)
 
 	mu              sync.Mutex
 	procs           map[string]*runningProc
@@ -139,6 +140,14 @@ func (r *Runner) IsShuttingDown() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.shuttingDown
+}
+
+// SetOnStart installs the post-spawn callback (fired once per
+// successful Start, after registration). Used for pipe re-arm (#65).
+func (r *Runner) SetOnStart(fn func(hash string)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onStart = fn
 }
 
 func (r *Runner) WasStopped(hash string) bool {
@@ -308,6 +317,11 @@ func (r *Runner) Start(j *job.Job) error {
 		return ErrShuttingDown
 	}
 	r.procs[hash] = rp
+	if r.onStart != nil {
+		// Fire after registration (proc visible). Called synchronously —
+		// cheap callbacks only (pipe re-arm arms or skips, never blocks).
+		go r.onStart(hash)
+	}
 	r.watchers.Add(1)
 	r.mu.Unlock()
 
