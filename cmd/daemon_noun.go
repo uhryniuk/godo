@@ -51,7 +51,7 @@ var daemonShutdownCmd = &cobra.Command{
 
 var daemonUpgradeCmd = &cobra.Command{
 	Use:   "upgrade",
-	Short: "Stop the daemon so the next call spawns the new binary",
+	Short: "Stop the daemon (or --live: swap with zero downtime)",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		runUpgrade()
@@ -79,6 +79,7 @@ func init() {
 	// command lost them in the refactor, making --yes/--force unknown).
 	daemonUpgradeCmd.Flags().BoolVar(&upgradeYes, "yes", false, "skip the interactive confirmation")
 	daemonUpgradeCmd.Flags().BoolVar(&upgradeForce, "force", false, "shut down even if CLI and daemon report the same build")
+	daemonUpgradeCmd.Flags().BoolVar(&upgradeLive, "live", false, "zero-downtime handoff: keep jobs running across the swap (#67)")
 }
 
 func formatUptime(secs int64) string {

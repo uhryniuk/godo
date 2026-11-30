@@ -43,6 +43,8 @@ func (d *Daemon) dispatch(req proto.Request) proto.Response {
 		return d.handleRemove(req)
 	case proto.OpPause:
 		return d.handlePause(req)
+	case proto.OpUpgradeLive:
+		return d.handleUpgradeLive()
 	case proto.OpPipe:
 		return d.handlePipe(req)
 	case proto.OpUnpipe:
@@ -1247,4 +1249,25 @@ func removeStr(list []string, s string) []string {
 		}
 	}
 	return out
+}
+
+// handleUpgradeLive triggers the zero-downtime handoff (#67).
+//
+// The trigger runs ASYNC: tableflip's Upgrade waits for the OLD process
+// to exit, and this very RPC connection is what keeps it alive — a
+// synchronous trigger deadlocks (response waits Upgrade, Upgrade waits
+// conn close). So: ack immediately, hand off ~100ms later (after the
+// frame is flushed and the conn closed). Failure is logged loudly; the
+// old daemon keeps serving (fallback = stop-and-restart).
+func (d *Daemon) handleUpgradeLive() proto.Response {
+	if d.upgrader == nil {
+		return errf("live upgrade not enabled on this daemon")
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		if err := d.triggerLiveUpgrade(); err != nil {
+			slog.Error("live upgrade failed (old daemon still running)", "err", err)
+		}
+	}()
+	return ok(proto.UpgradeLiveResponse{})
 }
