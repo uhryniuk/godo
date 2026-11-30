@@ -13,7 +13,14 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	goleak.VerifyTestMain(m)
+	// lumberjack (#60) spawns a millRun ticker goroutine that has no
+	// external stop: Close() closes the file but the goroutine only
+	// exits via an internal nil send Close never makes (upstream wart).
+	// The runner always closes its Logger on job teardown; the lingering
+	// ticker itself is inert. Ignored here.
+	// %2e: the pkg-path dot is URL-escaped in Go symbol names.
+	goleak.VerifyTestMain(m,
+		goleak.IgnoreTopFunction("gopkg.in/natefinch/lumberjack%2ev2.(*Logger).millRun"))
 }
 
 // startDaemon spins up a Daemon on a temp socket and returns a stop func.

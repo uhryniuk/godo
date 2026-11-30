@@ -42,6 +42,10 @@ type CliConfig struct {
 	// Retention governs registry/log-dir housekeeping (#7).
 	Retention RetentionConfig `toml:"retention"`
 
+	// Log governs per-job output.log rotation (#60). Absent = legacy
+	// single-file behavior.
+	Log LogConfig `toml:"log"`
+
 	// AttachSteal makes attach take over the session by default (closing
 	// existing clients cleanly) instead of joining it shared (#20).
 	// Absent = false (shared is the default).

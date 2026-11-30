@@ -34,6 +34,11 @@ only_final = false
 max_jobs = 100
 cron_keep = 10
 
+[log]
+max_mb = 50
+max_files = 3
+compress = true
+
 `
 	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -59,5 +64,8 @@ cron_keep = 10
 	}
 	if cfg.Retention.MaxJobs != 100 || cfg.Retention.CronKeep != 10 {
 		t.Errorf("retention: %+v", cfg.Retention)
+	}
+	if cfg.Log.MaxMB != 50 || cfg.Log.MaxFiles != 3 || !cfg.Log.Compress {
+		t.Errorf("[log] rotation knobs: %+v", cfg.Log)
 	}
 }

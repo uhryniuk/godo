@@ -3,8 +3,6 @@ package daemon
 import (
 	"errors"
 	"net"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -127,8 +125,8 @@ func (d *Daemon) healthProbeOK(spec *service.Spec, snap job.Job) bool {
 		if err != nil {
 			return false
 		}
-		logPath := filepath.Join(snap.LogDir, outputLogName)
-		body, err := os.ReadFile(logPath)
+		// Segment-aware (#60): probes see rotated history too.
+		body, err := readLogAll(snap.LogDir)
 		if err != nil {
 			return false
 		}
