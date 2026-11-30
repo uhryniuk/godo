@@ -16,7 +16,6 @@ import (
 type treeStat struct {
 	ppid  int
 	ticks float64 // utime + stime, cumulative
-	rssKB int64
 }
 
 const clockTicksPerSecond = 100 // standard Linux CLK_TCK
