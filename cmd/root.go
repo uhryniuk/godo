@@ -279,17 +279,11 @@ func registerCommands() {
 		attachCmd,
 		daemonCmdGroup,
 		serviceCmd,
-		loadCmd,
-		reloadCmd,
 		startCmd,
-		templateCmd,
-		servicesCmd,
 		manCmd,
 		monitCmd,
 		pruneCmd,
 		runCmd,
-		shutdownCmd,
-		upgradeCmd,
 		versionCmd,
 	)
 }
