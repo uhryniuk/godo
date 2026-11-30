@@ -74,6 +74,10 @@ type RunRequest struct {
 	RunAfter time.Time `json:"run_after,omitempty"`
 	Nice     int       `json:"nice,omitempty"`
 	Restart  string    `json:"restart,omitempty"`
+	// Queue membership (#64). Empty = start immediately (v1 behavior).
+	Queue string `json:"queue,omitempty"`
+	// Priority escapes FIFO within the queue: HIGHER runs first. 0 = default.
+	Priority int `json:"priority,omitempty"`
 }
 
 // RunResponse is the body of an OpRun reply.

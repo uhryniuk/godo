@@ -27,6 +27,11 @@ func runDaemonForeground() error {
 	} else {
 		d.SetLogRotation(logCfg)
 	}
+	if queueCfg, queueErr := config.ResolveQueues(cfg.Queues); queueErr != nil {
+		return fmt.Errorf("config [queues]: %w", queueErr)
+	} else {
+		d.SetQueues(queueCfg)
+	}
 	// Wire every config knob HERE. A knob that skips this function is
 	// dead in production even if its unit tests pass — that's how global
 	// [hooks] were silently broken between #55 and #71 (tests construct

@@ -46,6 +46,11 @@ type CliConfig struct {
 	// single-file behavior.
 	Log LogConfig `toml:"log"`
 
+	// Queues are named concurrency domains ([queues.NAME], #64). Jobs
+	// opt in via --queue / service spec queue; everyone else runs
+	// immediately as today.
+	Queues QueuesConfig `toml:"queues"`
+
 	// AttachSteal makes attach take over the session by default (closing
 	// existing clients cleanly) instead of joining it shared (#20).
 	// Absent = false (shared is the default).

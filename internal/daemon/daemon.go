@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/uhryniuk/godo/internal/config"
+	"github.com/uhryniuk/godo/internal/job"
 	"github.com/uhryniuk/godo/internal/proto"
 )
 
@@ -57,6 +58,10 @@ type Daemon struct {
 	// Retention knobs (#7), set via SetRetention.
 	retention config.RetentionConfig
 
+	// Queue scheduler (#64): named concurrency domains. Built in New
+	// with injected callbacks; definitions arrive via SetQueues.
+	queues *queueScheduler
+
 	listener   net.Listener
 	wg         sync.WaitGroup
 	shutdownCh chan struct{}
@@ -87,6 +92,37 @@ func New(socketPath string) *Daemon {
 	// Log rotation defaults to off (legacy single-file behavior, #60);
 	// the cmd layer installs the parsed [log] config before Listen.
 	d.SetLogRotation(config.ResolvedLogConfig{})
+
+	// Queue scheduler (#64). Definitions default to none (no [queues]
+	// config = no queueing anywhere; jobs without --queue are untouched).
+	d.queues = newQueueScheduler(
+		func(j *job.Job) error { return d.runner.Start(j) },
+		func() bool { return d.runner.IsShuttingDown() },
+		func(hash string) (job.Job, bool) {
+			j, err := d.registry.GetCopy(hash)
+			return j, err == nil
+		},
+		func(hash string, seq int64) {
+			_ = d.registry.Update(hash, func(j *job.Job) {
+				j.State = job.Queued
+				j.QueueSeq = seq
+				j.QueuedAt = time.Now()
+			})
+		},
+		func(hash string, err error) {
+			// Admission failure (exec error, bad working dir): record
+			// Failed like an immediate-start failure would, so the job
+			// doesn't sit in a phantom state.
+			_ = d.registry.Update(hash, func(j *job.Job) {
+				j.State = job.Failed
+				j.ExitCode = -1
+				j.ExitedAt = time.Now()
+			})
+			if snap, gerr := d.registry.GetCopy(hash); gerr == nil {
+				d.fireExitHooks(&snap, -1, job.Failed, true)
+			}
+		},
+	)
 	d.metrics = newMetricsStore()
 	return d
 }

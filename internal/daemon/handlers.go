@@ -78,6 +78,13 @@ func (d *Daemon) armScheduledStart(hash string, delay time.Duration) {
 		if err != nil || fresh.State != job.Pending {
 			return
 		}
+		if fresh.Queue != "" {
+			// Fire time is queue-submit time (#64).
+			if _, err := d.queues.Submit(&fresh); err != nil {
+				slog.Error("scheduled queue submit failed", "id", fresh.ShortID(), "err", err)
+			}
+			return
+		}
 		if err := d.runner.Start(&fresh); err != nil {
 			slog.Error("scheduled start failed", "id", fresh.ShortID(), "err", err)
 		}
@@ -800,6 +807,13 @@ func (d *Daemon) SetLogRotation(rc config.ResolvedLogConfig) {
 	d.runner.SetLogRotation(rc)
 }
 
+// SetQueues installs resolved [queues] definitions (#64). Empty map =
+// no queueing anywhere. Must be called before Listen; queue definitions
+// are config-static for the daemon's lifetime.
+func (d *Daemon) SetQueues(rq config.ResolvedQueues) {
+	d.queues.Configure(rq.ByName)
+}
+
 // SetHooks installs exit-hook commands (config.toml [hooks], #15).
 func (d *Daemon) SetHooks(h config.HooksConfig) {
 	d.hooksCfg = h
@@ -840,6 +854,12 @@ func (d *Daemon) onJobExit(hash string, exitCode int, state job.State) {
 	snap, err := d.registry.GetCopy(hash)
 	if err != nil {
 		return
+	}
+
+	// Queue slot accounting (#64): a terminal exit frees the slot and
+	// drains the waiting line. No-op for jobs without a queue.
+	if snap.Queue != "" {
+		d.queues.OnExit(hash, snap.Queue)
 	}
 
 	willRespawn := false
@@ -890,6 +910,17 @@ func (d *Daemon) onJobExit(hash string, exitCode int, state job.State) {
 					if err != nil || fresh.State != job.Pending {
 						return
 					}
+					// Queue re-entry (#64): ad-hoc jobs go to the queue
+					// TAIL (a crasher re-queues politely behind new
+					// work). Services bypass the queue — their daemon
+					// comes back NOW, not behind a line (operator
+					// decision, 2026-11-30).
+					if fresh.Queue != "" && fresh.ServiceFile == "" {
+						if _, err := d.queues.Submit(&fresh); err != nil {
+							slog.Error("restart: queue submit failed", "id", fresh.ShortID(), "err", err)
+						}
+						return
+					}
 					if err := d.runner.Start(&fresh); err != nil {
 						slog.Error("restart: start failed", "id", fresh.ShortID(), "err", err)
 					}
@@ -938,6 +969,18 @@ func (d *Daemon) handleRun(req proto.Request) proto.Response {
 		opts = append(opts, job.WithRunAfter(body.RunAfter))
 	}
 
+	if body.Queue != "" {
+		if _, defined := d.queues.LookupDef(body.Queue); !defined {
+			return errf("queue %q is not defined in config.toml [queues]", body.Queue)
+		}
+	}
+	if body.Queue != "" {
+		opts = append(opts, job.WithQueue(body.Queue))
+	}
+	if body.Priority != 0 {
+		opts = append(opts, job.WithPriority(body.Priority))
+	}
+
 	j := job.New(body.Command, body.Args, opts...)
 	if err := d.registry.Add(j); err != nil {
 		if errors.Is(err, ErrNameTaken) {
@@ -950,8 +993,16 @@ func (d *Daemon) handleRun(req proto.Request) proto.Response {
 	}
 	if scheduled {
 		// Delayed start (#14): the job sits Pending until RunAfter, kept
-		// on the runner's timer registry (Stop/Remove cancel it).
+		// on the runner's timer registry (Stop/Remove cancel it). The
+		// fire callback routes through the queue (#64) so a scheduled
+		// job is queued when it becomes READY, not when it's submitted.
 		d.armScheduledStart(j.Hash, time.Until(body.RunAfter))
+	} else if j.Queue != "" {
+		// Queue submit (#64): scheduler starts it now or parks it.
+		if _, err := d.queues.Submit(j); err != nil {
+			d.registry.Remove(j.Hash)
+			return errf("queue submit: %v", err)
+		}
 	} else if err := d.runner.Start(j); err != nil {
 		// Roll back the registration so we don't leak a Pending job that
 		// never started.
