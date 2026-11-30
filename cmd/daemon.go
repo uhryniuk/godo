@@ -3,8 +3,8 @@ package cmd
 import (
 	"context"
 	"fmt"
-
 	"github.com/uhryniuk/godo/internal/config"
+
 	"github.com/uhryniuk/godo/internal/daemon"
 )
 

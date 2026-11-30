@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"github.com/uhryniuk/godo/internal/config"
 	"os"
 	"os/signal"
 	"strings"
@@ -10,10 +11,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-
-	"github.com/uhryniuk/godo/internal/autospawn"
-	"github.com/uhryniuk/godo/internal/config"
-	"github.com/uhryniuk/godo/internal/proto"
 )
 
 var logsFollow bool
@@ -24,7 +21,11 @@ var logsCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		config.InitConfig()
-		sock := config.GetSocketPath()
+		c, cerr := targetClient()
+		if cerr != nil {
+			fmt.Fprintln(os.Stderr, "godo:", cerr)
+			os.Exit(1)
+		}
 
 		// Short timeout for one-shot, unbounded for follow.
 		ctx := context.Background()
@@ -34,14 +35,7 @@ var logsCmd = &cobra.Command{
 			defer cancel()
 		}
 
-		ensureCtx, ensureCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer ensureCancel()
-		if err := autospawn.EnsureRunning(ensureCtx, sock, autospawn.SpawnSupervisor); err != nil {
-			fmt.Fprintln(os.Stderr, "godo:", err)
-			os.Exit(1)
-		}
-
-		client := proto.NewClient(sock)
+		client := c
 
 		if logsFollow {
 			ctx, cancel := context.WithCancel(ctx)

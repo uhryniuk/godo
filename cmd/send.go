@@ -3,16 +3,13 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"github.com/uhryniuk/godo/internal/config"
 	"io"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
-
-	"github.com/uhryniuk/godo/internal/autospawn"
-	"github.com/uhryniuk/godo/internal/config"
-	"github.com/uhryniuk/godo/internal/proto"
 )
 
 var (
@@ -70,14 +67,14 @@ session. Works fine while a human is attached — input interleaves.`,
 		}
 
 		config.InitConfig()
-		sock := config.GetSocketPath()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := autospawn.EnsureRunning(ctx, sock, autospawn.SpawnSupervisor); err != nil {
-			fmt.Fprintln(os.Stderr, "godo:", err)
+		c, cerr := targetClient()
+		if cerr != nil {
+			fmt.Fprintln(os.Stderr, "godo:", cerr)
 			os.Exit(1)
 		}
-		n, err := proto.NewClient(sock).Send(ctx, target, data)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		n, err := c.Send(ctx, target, data)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "godo:", err)
 			os.Exit(1)

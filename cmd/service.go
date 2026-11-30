@@ -10,10 +10,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
-
-	"github.com/uhryniuk/godo/internal/autospawn"
-	"github.com/uhryniuk/godo/internal/config"
-	"github.com/uhryniuk/godo/internal/proto"
 )
 
 // The `service` noun group (#13 PR B): one family for declarative
@@ -84,15 +80,13 @@ var serviceRmCmd = &cobra.Command{
 			}
 		}
 
-		config.InitConfig()
-		sock := config.GetSocketPath()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if err := autospawn.EnsureRunning(ctx, sock, autospawn.SpawnSupervisor); err != nil {
+		client, err := targetClient()
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "godo:", err)
 			os.Exit(1)
 		}
-		client := proto.NewClient(sock)
 
 		svcs, err := client.ListServices(ctx)
 		if err != nil {

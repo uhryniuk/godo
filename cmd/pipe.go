@@ -8,8 +8,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/uhryniuk/godo/internal/autospawn"
-	"github.com/uhryniuk/godo/internal/config"
 	"github.com/uhryniuk/godo/internal/proto"
 )
 
@@ -41,24 +39,22 @@ var unpipeCmd = &cobra.Command{
 }
 
 func pipeOp(from, to string, arm bool) {
-	config.InitConfig()
-	sock := config.GetSocketPath()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := autospawn.EnsureRunning(ctx, sock, autospawn.SpawnSupervisor); err != nil {
+	c, err := targetClient()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "godo:", err)
 		os.Exit(1)
 	}
-	c := proto.NewClient(sock)
-	var (
-		resp *proto.PipeResponse
-		err  error
-	)
+
+	var resp *proto.PipeResponse
+	var perr error
 	if arm {
-		resp, err = c.Pipe(ctx, from, to)
+		resp, perr = c.Pipe(ctx, from, to)
 	} else {
-		resp, err = c.Unpipe(ctx, from, to)
+		resp, perr = c.Unpipe(ctx, from, to)
 	}
+	err = perr
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "godo:", err)
 		os.Exit(1)

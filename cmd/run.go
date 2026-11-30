@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"github.com/uhryniuk/godo/internal/config"
 	"os"
 	"os/exec"
 	"strings"
@@ -10,8 +11,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/uhryniuk/godo/internal/autospawn"
-	"github.com/uhryniuk/godo/internal/config"
 	"github.com/uhryniuk/godo/internal/proto"
 )
 
@@ -46,13 +45,13 @@ Use '--' to separate godo flags from the child command:
 		}
 
 		config.InitConfig()
-		sock := config.GetSocketPath()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := autospawn.EnsureRunning(ctx, sock, autospawn.SpawnSupervisor); err != nil {
-			fmt.Fprintln(os.Stderr, "godo:", err)
+		c, cerr := targetClient()
+		if cerr != nil {
+			fmt.Fprintln(os.Stderr, "godo:", cerr)
 			os.Exit(1)
 		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
 
 		runAfter, err := parseSchedule(runDelay, runAt)
 		if err != nil {
@@ -91,7 +90,7 @@ Use '--' to separate godo flags from the child command:
 		if !runEnvDaemon {
 			req.EnvSnapshot = buildEnvSnapshot()
 		}
-		client := proto.NewClient(sock)
+		client := c
 		resp, err := client.Run(ctx, req)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "godo:", err)

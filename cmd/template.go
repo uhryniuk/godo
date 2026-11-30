@@ -2,14 +2,13 @@ package cmd
 
 import (
 	"fmt"
+	"github.com/uhryniuk/godo/internal/config"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
-
-	"github.com/uhryniuk/godo/internal/config"
 )
 
 var (

@@ -3,6 +3,8 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"github.com/uhryniuk/godo/internal/autospawn"
+	"github.com/uhryniuk/godo/internal/config"
 	"os"
 	"os/exec"
 	"strconv"
@@ -11,9 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/uhryniuk/godo/internal/autospawn"
 	"github.com/uhryniuk/godo/internal/buildinfo"
-	"github.com/uhryniuk/godo/internal/config"
 	"github.com/uhryniuk/godo/internal/proto"
 )
 
@@ -116,6 +116,13 @@ Pass --name (or -n) before the command to label the job; afterwards
 					queue = q
 				}
 				priority = p
+				args = rest
+			}
+			if r, rest, err := consumeLeadingRemote(args); err != nil {
+				fmt.Fprintln(os.Stderr, "godo:", err)
+				os.Exit(1)
+			} else if r != "" {
+				flagRemote = r
 				args = rest
 			}
 			if len(args) == before {
@@ -338,4 +345,32 @@ func consumeLeadingQueue(args []string) (string, int, []string, error) {
 		}
 	}
 	return queue, priority, args, nil
+}
+
+// consumeLeadingRemote strips an optional --remote/-R selector for the
+// bare job-spec form (noun commands inherit the root persistent flag).
+func consumeLeadingRemote(args []string) (string, []string, error) {
+	if len(args) == 0 {
+		return "", args, nil
+	}
+	head := args[0]
+	switch {
+	case head == "--remote" || head == "-R":
+		if len(args) < 2 {
+			return "", nil, fmt.Errorf("%s requires a value", head)
+		}
+		return args[1], args[2:], nil
+	case strings.HasPrefix(head, "--remote="):
+		v := strings.TrimPrefix(head, "--remote=")
+		if v == "" {
+			return "", nil, fmt.Errorf("--remote= requires a value")
+		}
+		return v, args[1:], nil
+	}
+	return "", args, nil
+}
+
+func init() {
+	rootCmd.PersistentFlags().StringVarP(&flagRemote, "remote", "R", "",
+		"operate on a named remote daemon ([remotes.NAME] in config.toml)")
 }

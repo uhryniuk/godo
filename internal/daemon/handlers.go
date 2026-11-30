@@ -861,6 +861,12 @@ func (d *Daemon) SetQueues(rq config.ResolvedQueues) {
 	d.queues.Configure(rq.ByName)
 }
 
+// SetRemoteListen installs the [remote] listen address (#66). Empty =
+// remote off (default). Must be called before Run.
+func (d *Daemon) SetRemoteListen(addr string) {
+	d.remoteListen = addr
+}
+
 // SetHooks installs exit-hook commands (config.toml [hooks], #15).
 func (d *Daemon) SetHooks(h config.HooksConfig) {
 	d.hooksCfg = h

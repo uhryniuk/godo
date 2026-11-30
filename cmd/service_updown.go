@@ -8,8 +8,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/uhryniuk/godo/internal/autospawn"
-	"github.com/uhryniuk/godo/internal/config"
 	"github.com/uhryniuk/godo/internal/proto"
 )
 
@@ -21,15 +19,13 @@ depends_on start only after their dependencies satisfy their conditions,
 so a single 'service up' brings up the whole graph in the right order.`,
 	Args: cobra.ArbitraryArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		config.InitConfig()
-		sock := config.GetSocketPath()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if err := autospawn.EnsureRunning(ctx, sock, autospawn.SpawnSupervisor); err != nil {
+		client, err := targetClient()
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "godo:", err)
 			os.Exit(1)
 		}
-		client := proto.NewClient(sock)
 
 		svcs, err := client.ListServices(ctx)
 		if err != nil {
@@ -59,15 +55,13 @@ var serviceDownCmd = &cobra.Command{
 	Short: "Stop services in reverse dependency order (dependents first)",
 	Args:  cobra.ArbitraryArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		config.InitConfig()
-		sock := config.GetSocketPath()
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		if err := autospawn.EnsureRunning(ctx, sock, autospawn.SpawnSupervisor); err != nil {
+		client, err := targetClient()
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "godo:", err)
 			os.Exit(1)
 		}
-		client := proto.NewClient(sock)
 
 		svcs, err := client.ListServices(ctx)
 		if err != nil {

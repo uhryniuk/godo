@@ -12,3 +12,4 @@ agents can read these files directly instead of running `godo man`.
 | [retention.md](retention.md) | job/log retention, prune, orphan sweep |
 | [log-and-scheduling.md](log-and-scheduling.md) | log size caps, attach replay cap |
 | [queues.md](queues.md) | [queues.NAME] domains, max_parallel, service queue= |
+| [remote.md](remote.md) | TCP+TLS frontend, secrets, cert pinning, -R |

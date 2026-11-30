@@ -51,6 +51,15 @@ type CliConfig struct {
 	// immediately as today.
 	Queues QueuesConfig `toml:"queues"`
 
+	// Remote is the SERVER [remote] section (#66): optional TCP+TLS
+	// serving. Empty listen = off (unix socket only).
+	Remote RemoteConfig `toml:"remote"`
+
+	// Remotes are CLIENT definitions ([remotes.NAME], #66): address,
+	// shared secret, and the pinned server-cert fingerprint (TOFU on
+	// first connect). Used by `godo -R name ...`.
+	Remotes map[string]RemoteDef `toml:"remotes"`
+
 	// AttachSteal makes attach take over the session by default (closing
 	// existing clients cleanly) instead of joining it shared (#20).
 	// Absent = false (shared is the default).

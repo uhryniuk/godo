@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/uhryniuk/godo/internal/config"
 	"io"
 	"net"
 	"os"
@@ -14,9 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/uhryniuk/godo/internal/buildinfo"
-	"github.com/uhryniuk/godo/internal/config"
 	"github.com/uhryniuk/godo/internal/job"
-	"github.com/uhryniuk/godo/internal/proto"
 )
 
 var (
@@ -47,9 +46,13 @@ to do and exits — pass --force to shut it down anyway.`,
 // and the deprecated upgrade alias).
 func runUpgrade() {
 	config.InitConfig()
-	sock := config.GetSocketPath()
+	c, cerr := targetClient()
+	if cerr != nil {
+		fmt.Fprintln(os.Stderr, "godo:", cerr)
+		os.Exit(1)
+	}
 
-	client := proto.NewClient(sock)
+	client := c
 	if !client.Reachable(time.Second) {
 		fmt.Println("(daemon not running; nothing to upgrade)")
 		return

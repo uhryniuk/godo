@@ -65,6 +65,9 @@ type Daemon struct {
 	// Pipe engine (#65): live job-to-job wiring over mux -> merger.
 	pipes *pipeEngine
 
+	// Remote frontend (#66): optional TCP+TLS serving. Nil = off.
+	remoteListen string
+
 	listener   net.Listener
 	wg         sync.WaitGroup
 	shutdownCh chan struct{}
@@ -223,6 +226,29 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	d.listener = l
 	slog.Info("daemon listening", "socket", d.socketPath, "pid", os.Getpid())
+
+	// Remote frontend (#66): additive TLS serving on top of the unix
+	// socket. Identity (cert + secret) persists in the state dir; a
+	// serve failure logs but does NOT kill the daemon (unix socket is
+	// the primary surface).
+	if d.remoteListen != "" {
+		cert, secret, rerr := ensureRemoteIdentity(d.stateDir)
+		if rerr != nil {
+			slog.Error("remote disabled: identity setup failed", "err", rerr)
+		} else {
+			rl, lerr := net.Listen("tcp", d.remoteListen)
+			if lerr != nil {
+				slog.Error("remote disabled: listen failed", "addr", d.remoteListen, "err", lerr)
+			} else {
+				slog.Info("remote listening", "addr", d.remoteListen)
+				go func() {
+					<-ctx.Done()
+					_ = rl.Close() // unblocks Accept (goleak: no dangling serve)
+				}()
+				go d.serveRemote(ctx, rl, cert, secret)
+			}
+		}
+	}
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
