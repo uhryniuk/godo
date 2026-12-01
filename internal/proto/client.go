@@ -611,3 +611,14 @@ func (c *Client) Unpipe(ctx context.Context, from, to string) (*PipeResponse, er
 func (c *Client) UpgradeLive(ctx context.Context) error {
 	return c.callTyped(ctx, Request{Op: OpUpgradeLive}, nil)
 }
+
+// RemoveAll removes terminal jobs (default) or everything (--force),
+// returning the count (#dogfood rm --all).
+func (c *Client) RemoveAll(ctx context.Context, force bool) (int, error) {
+	body, _ := json.Marshal(RemoveAllRequest{Force: force})
+	var out RemoveAllResponse
+	if err := c.callTyped(ctx, Request{Op: OpRemoveAll, Body: body}, &out); err != nil {
+		return 0, err
+	}
+	return out.Removed, nil
+}

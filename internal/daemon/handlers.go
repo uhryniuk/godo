@@ -45,6 +45,8 @@ func (d *Daemon) dispatch(req proto.Request) proto.Response {
 		return d.handlePause(req)
 	case proto.OpUpgradeLive:
 		return d.handleUpgradeLive()
+	case proto.OpRemoveAll:
+		return d.handleRemoveAll(req)
 	case proto.OpPipe:
 		return d.handlePipe(req)
 	case proto.OpUnpipe:
@@ -553,6 +555,19 @@ func (d *Daemon) handleRemove(req proto.Request) proto.Response {
 			return errf("rm --force: %v", err)
 		}
 	}
+	// Pipe edges (#65): strip this job from any peer's persisted edge
+	// fields — a removed endpoint must not leave stale arrows in list.
+	for _, to := range j.PipedTo {
+		_ = d.registry.Update(to, func(peer *job.Job) {
+			peer.PipedFrom = removeStr(peer.PipedFrom, j.Hash)
+		})
+	}
+	for _, from := range j.PipedFrom {
+		_ = d.registry.Update(from, func(peer *job.Job) {
+			peer.PipedTo = removeStr(peer.PipedTo, j.Hash)
+		})
+	}
+	d.pipes.TeardownAllFor(j.Hash)
 	logDir := j.LogDir
 	d.runner.CancelRestart(j.Hash) // a pending backoff respawn must not fire post-remove (#3)
 	d.registry.Remove(j.Hash)
@@ -1270,4 +1285,52 @@ func (d *Daemon) handleUpgradeLive() proto.Response {
 		}
 	}()
 	return ok(proto.UpgradeLiveResponse{})
+}
+
+// handleRemoveAll removes many jobs at once (#dogfood rm --all):
+// terminal jobs (completed/failed/cancelled) + queued line entries by
+// default; --force also stops and removes live ones (running/paused).
+// Pipe edges are cleaned off surviving peers; the caller saves.
+func (d *Daemon) handleRemoveAll(req proto.Request) proto.Response {
+	var body proto.RemoveAllRequest
+	if err := json.Unmarshal(req.Body, &body); err != nil {
+		return errf("decode remove-all: %v", err)
+	}
+	removed := 0
+	for _, snap := range d.registry.Snapshot() {
+		live := snap.State == job.Running || snap.State == job.Paused
+		if live && !body.Force {
+			continue
+		}
+		if snap.State == job.Queued {
+			d.queues.Remove(snap.Hash, snap.Queue)
+		}
+		// Pipe-edge cleanup on peers before the record disappears.
+		for _, to := range snap.PipedTo {
+			_ = d.registry.Update(to, func(peer *job.Job) {
+				peer.PipedFrom = removeStr(peer.PipedFrom, snap.Hash)
+			})
+		}
+		for _, from := range snap.PipedFrom {
+			_ = d.registry.Update(from, func(peer *job.Job) {
+				peer.PipedTo = removeStr(peer.PipedTo, snap.Hash)
+			})
+		}
+		d.pipes.TeardownAllFor(snap.Hash)
+		if live && body.Force {
+			if err := d.stopAndWait(snap.Hash); err != nil {
+				slog.Warn("remove-all: stop failed", "id", snap.ShortID(), "err", err)
+			}
+		}
+		logDir := snap.LogDir
+		d.runner.CancelRestart(snap.Hash)
+		d.registry.Remove(snap.Hash)
+		_ = os.RemoveAll(logDir)
+		removed++
+	}
+	if err := d.Save(); err != nil {
+		slog.Warn("save after remove-all", "err", err)
+	}
+	slog.Info("remove-all", "removed", removed, "force", body.Force)
+	return ok(proto.RemoveAllResponse{Removed: removed})
 }
