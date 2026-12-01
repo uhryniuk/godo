@@ -22,6 +22,7 @@ const (
 	OpAuth           Op = "Auth"
 	OpPipe           Op = "Pipe"
 	OpUpgradeLive    Op = "UpgradeLive"
+	OpRemoveAll      Op = "RemoveAll"
 	OpUnpipe         Op = "Unpipe"
 	OpQueuePause     Op = "QueuePause"
 	OpQueueResume    Op = "QueueResume"
@@ -325,3 +326,16 @@ type StartServiceResponse struct {
 
 // ShutdownResponse is empty; the body exists for symmetry.
 type ShutdownResponse struct{}
+
+// RemoveAllRequest targets OpRemoveAll (#dogfood): force=true also
+// stops + removes live (running/paused/queued-admitted) jobs; false
+// removes terminal jobs only (completed/failed/cancelled) plus queued
+// line entries (no process to kill).
+type RemoveAllRequest struct {
+	Force bool `json:"force"`
+}
+
+// RemoveAllResponse reports how many jobs were removed.
+type RemoveAllResponse struct {
+	Removed int `json:"removed"`
+}
