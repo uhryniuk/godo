@@ -142,19 +142,30 @@ Pass --name (or -n) before the command to label the job; afterwards
 		}
 
 		config.InitConfig()
-		sock := config.GetSocketPath()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		if err := autospawn.EnsureRunning(ctx, sock, autospawn.SpawnSupervisor); err != nil {
-			fmt.Fprintln(os.Stderr, "godo:", err)
-			os.Exit(1)
+		// Local only: pre-flight the binary exists HERE before spinning
+		// the daemon (#fast-fail). Remote (-R): skip — the binary must
+		// exist on the DAEMON, not on this client.
+		absCmd := args[0]
+		if flagRemote == "" {
+			if err := autospawn.EnsureRunning(ctx, config.GetSocketPath(), autospawn.SpawnSupervisor); err != nil {
+				fmt.Fprintln(os.Stderr, "godo:", err)
+				os.Exit(1)
+			}
+			resolved, err := exec.LookPath(args[0])
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "godo:", err)
+				os.Exit(1)
+			}
+			absCmd = resolved
 		}
 
-		absCmd, err := exec.LookPath(args[0])
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "godo:", err)
+		client, cerr := targetClient()
+		if cerr != nil {
+			fmt.Fprintln(os.Stderr, "godo:", cerr)
 			os.Exit(1)
 		}
 
@@ -166,7 +177,6 @@ Pass --name (or -n) before the command to label the job; afterwards
 			Queue:       queue,
 			Priority:    priority,
 		}
-		client := proto.NewClient(sock)
 		resp, err := client.Run(ctx, req)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "godo:", err)
