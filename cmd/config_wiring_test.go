@@ -45,6 +45,14 @@ max_parallel = 2
 [queues.deploys]
 max_parallel = 1
 
+[remote]
+listen = "127.0.0.1:7700"
+
+[remotes.buildbox]
+address = "127.0.0.1:7700"
+secret = "shh"
+fingerprint = "abc123"
+
 `
 	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -79,5 +87,12 @@ max_parallel = 1
 	}
 	if cfg.Queues["builds"].MaxParallel != 2 || cfg.Queues["deploys"].MaxParallel != 1 {
 		t.Errorf("[queues] knobs: %+v", cfg.Queues)
+	}
+	if cfg.Remote.Listen != "127.0.0.1:7700" {
+		t.Errorf("[remote] listen: %+v", cfg.Remote)
+	}
+	def, ok := cfg.GetRemote("buildbox")
+	if !ok || def.Address != "127.0.0.1:7700" || def.Secret != "shh" || def.Fingerprint != "abc123" {
+		t.Errorf("[remotes.buildbox]: %+v (ok=%v)", def, ok)
 	}
 }

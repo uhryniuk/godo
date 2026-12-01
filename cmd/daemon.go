@@ -32,6 +32,8 @@ func runDaemonForeground() error {
 	} else {
 		d.SetQueues(queueCfg)
 	}
+	// Remote frontend (#66): empty listen = off (unix socket only).
+	d.SetRemoteListen(cfg.Remote.Listen)
 	// Wire every config knob HERE. A knob that skips this function is
 	// dead in production even if its unit tests pass — that's how global
 	// [hooks] were silently broken between #55 and #71 (tests construct
